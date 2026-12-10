@@ -1,0 +1,64 @@
+---
+name: env-twinread
+description: Use when one .env file is read by more than one tool (python-dotenv, Node's --env-file, the dotenv npm package, docker compose env_file, kubectl --from-env-file), when a password, URL or token from .env works in one service but not in another, or before switching a project from the dotenv package to Node's built-in --env-file. Runs env-twinread to list the keys those tools read differently, without printing any value.
+---
+
+# env-twinread
+
+The same `.env` line can give each tool a different value, and none of them raises an error. Measured on 2026-12-10:
+- `DATABASE_URL=postgres://app:s3cr#t@db/shop`: Node and npm dotenv stop at `#` and read `postgres://app:s3cr`. Python and compose read the whole URL.
+- `APP_NAME="Acme Shop"`: kubectl (and `docker run --env-file`) keep the quotes as part of the value.
+- `LOG_DIR=${HOME}/logs`: python-dotenv and compose expand `${HOME}`; Node, npm dotenv and kubectl keep it as text.
+
+`env-twinread` reads the file with every parser it finds installed and reports each key they disagree on. It never prints values unless you pass `--show-values`.
+
+## When to run it
+
+- The file is shared between services written in different languages, or between an app and docker compose / Kubernetes.
+- A secret works locally but fails in a container, or the reverse.
+- Before replacing `require("dotenv").config()` with `node --env-file`.
+
+## Steps
+
+1. Run it on the real file, from the project directory (so it finds the project's own npm `dotenv`):
+
+   ```sh
+   env-twinread .env --json
+   ```
+
+   If `env-twinread` is not installed, run `uvx env-twinread .env --json`.
+
+   Pass `--parsers python-dotenv,compose` to compare only the tools this project actually uses. Parsers that are not installed are listed under `skipped`; say so in your report instead of treating them as agreeing.
+
+2. Read the exit code:
+
+   | Code | Meaning |
+   |---|---|
+   | 0 | Every parser that ran read every key the same way. |
+   | 1 | Some keys differ, or a parser could not read the file at all (see `failed`). |
+   | 2 | Fewer than two parsers could run, so nothing was compared. |
+   | 3 | File not found or bad arguments. |
+
+3. For each key, `groups` shows which parsers agree. Group `A` is the largest; every other group has a `kind` that says how it differs from `A`.
+
+4. Fix the file, then run again until the parsers this project uses agree:
+
+   | kind | What happened | Fix |
+   |---|---|---|
+   | `cut_at_hash` | The value stops at `#` | Quote the value: `PASS="abc#123"` |
+   | `comment_kept` | Text after ` #` became part of the value | Move the comment to its own line |
+   | `quotes_kept` | Quotes became part of the value (kubectl, `docker run`) | Remove the quotes if the value has no spaces, `#` or `$`; otherwise give kubectl / docker run a separate unquoted file |
+   | `expanded` / `not_expanded` | Only some parsers expand `${VAR}` | Write the final value, or expand it in code |
+   | `whitespace` | Trailing spaces were kept | Delete them |
+   | `backslashes`, `backticks`, `dollar_escape` | Escape rules differ | Avoid `\"`, backticks and `$$` in shared files |
+   | `absent` / `extra` | Some parsers skip the line or key | Use plain `KEY=value` lines; no `export`, `:` or duplicate keys if kubectl reads the file |
+
+   No single spelling satisfies every parser: quoting fixes Node and npm dotenv but kubectl then keeps the quotes. Choose the fix for the parsers this project uses.
+
+5. Use `--show-values` only on your own machine, when you need to see the actual strings. Never paste its output into an issue, PR or chat.
+
+## Report to the user
+
+For each differing key, list the key, its line, which parsers read it differently and the `kind`, plus the fix you applied or recommend. Do not include values. Include the parser versions from `parsers`, because results change between versions.
+
+Exit code 0 only means the parsers that ran agree. It does not mean the values are correct, and skipped parsers were not checked.

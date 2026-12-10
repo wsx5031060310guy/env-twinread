@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "env-twinread"
+version = "0.1.0"
+description = "Read one .env file with python-dotenv, Node, npm dotenv, docker compose and kubectl, and list the keys they read differently"
+readme = "README.md"
+keywords = ["dotenv", "env", "docker-compose", "kubernetes", "nodejs", "configuration", "agent-skills"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Environment :: Console",
+    "Topic :: Software Development :: Testing",
+    "Topic :: System :: Systems Administration",
+]
+requires-python = ">=3.11"
+license = "MIT"
+dependencies = ["python-dotenv>=1.0"]
+
+[project.urls]
+Homepage = "https://github.com/wsx5031060310guy/env-twinread"
+Issues = "https://github.com/wsx5031060310guy/env-twinread/issues"
+
+[project.scripts]
+env-twinread = "env_twinread.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.uv]
+constraint-dependencies = ["python-dotenv==1.2.4"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
