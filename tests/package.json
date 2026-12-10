@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "description": "Pins the npm dotenv version used by the integration tests",
+  "dependencies": {
+    "dotenv": "18.0.10"
+  }
+}
