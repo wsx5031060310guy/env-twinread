@@ -25,7 +25,7 @@ def test_hash_json_and_parser_order():
     assert result.returncode == 1
     data = json.loads(result.stdout)
     assert data['tool'] == 'env-twinread'
-    assert data['version'] == '0.1.0'
+    assert data['version'] == '0.2.0'
     assert list(data['parsers']) == ['python-dotenv', 'node']
     assert data['summary'] == {'keys': 1, 'differ': 1, 'exit_code': 1}
     assert data['keys'][0]['key'] == 'PASS'

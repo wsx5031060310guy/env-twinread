@@ -1,6 +1,6 @@
 import pytest
 
-from env_twinread.compare import classify, compare, UNDEFINED
+from env_twinread.compare import classify, compare, line_number, UNDEFINED
 
 
 @pytest.mark.parametrize(('a', 'x', 'want', 'miss'), [
@@ -29,6 +29,24 @@ def test_other_and_equal():
     assert classify('same', 'same') is None
     assert classify('same', 'same') != 'other'
     assert classify("'a'", '"a"') != 'quotes_kept'
+
+
+@pytest.mark.parametrize(('a', 'x', 'kind'), [
+    ('', "''", 'quotes_kept'),
+    ('abc #comment', 'abc', 'cut_at_hash'),
+    ('a$$b', 'a$b', 'dollar_escape'),
+    ('tick', '`tick`', 'backticks'),
+])
+def test_classify_short_quotes_and_reverse_transformations(a, x, kind):
+    assert classify(a, x) == kind
+
+
+@pytest.mark.parametrize(('content', 'key', 'line'), [
+    ('AXB=wrong\nA.B=right\n', 'A.B', 2),
+    ('A:1\n', 'A', 1),
+])
+def test_line_number_matches_literal_key_and_colon_separator(content, key, line):
+    assert line_number(content, key) == line
 
 
 def test_group_order_line_and_key_order():

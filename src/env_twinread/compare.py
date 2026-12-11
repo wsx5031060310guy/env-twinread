@@ -39,12 +39,90 @@ def classify(a, x):
     return 'other'
 
 
+def _line_numbers(content):
+    """Index assignments and raw lines for keys read by other parsers."""
+    numbers = {}
+    raw_numbers = {}
+    quote = None
+    skipped = []
+    ambiguous_quote = False
+    # A CR-only file has physical lines even without any LF characters.
+    separator = '\n' if '\n' in content else '\r'
+    for number, line in enumerate(content.lstrip('\ufeff').split(separator), 1):
+        for segment in line.split('\r'):
+            raw = segment.lstrip(' \t')
+            for candidate in (raw, re.sub(r'^export[ \t]+', '', raw, count=1)):
+                key = candidate.split('=', 1)[0].rstrip(' \t')
+                if key:
+                    raw_numbers.setdefault(key, number)
+        line = line.removesuffix('\r')
+        if quote is not None:
+            if _closes_quote(line, quote):
+                # A separate quoted assignment may end a parser's earlier value.
+                closing = _assignment(line) if ambiguous_quote else None
+                if (closing is not None and closing[1].startswith(quote)
+                        and _closes_quote(closing[1][1:], quote)):
+                    for skipped_number, skipped_line in skipped:
+                        assignment = _assignment(skipped_line)
+                        if assignment is not None:
+                            numbers.setdefault(assignment[0], skipped_number)
+                quote = None
+                skipped.clear()
+            else:
+                skipped.append((number, line))
+            continue
+        assignment = _assignment(line)
+        if assignment is None:
+            continue
+        key, value = assignment
+        numbers.setdefault(key, number)
+        if value and value[0] in "\"'`" and not _closes_quote(value[1:], value[0]):
+            quote = value[0]
+            skipped = []
+            ambiguous_quote = quote == '"' and value.endswith('\\"')
+    # With no closing quote, other parsers may treat the following lines as keys.
+    if quote is not None:
+        for number, line in skipped:
+            assignment = _assignment(line)
+            if assignment is not None:
+                numbers.setdefault(assignment[0], number)
+    for key, number in raw_numbers.items():
+        numbers.setdefault(key, number)
+    return numbers
+
+
+def _assignment(line):
+    line = line.lstrip(' \t')
+    if not line or line.startswith('#'):
+        return None
+    line = re.sub(r'^export[ \t]+', '', line, count=1)
+    equal = line.find('=')
+    colon = re.match(r'^([^=:\s]+)[ \t]*:[ \t]*', line)
+    colon_space = colon and any(char in ' \t' for char in line[colon.end(1):colon.end()])
+    if colon and (equal < 0 or (colon.end() <= equal and colon_space)):
+        key, value = colon.group(1), line[colon.end():].lstrip(' \t')
+    elif equal >= 0:
+        key, value = line[:equal].rstrip(' \t'), line[equal + 1:].lstrip(' \t')
+    else:
+        key, value = line.rstrip(' \t'), ''
+    return (key, value) if key else None
+
+
+def _closes_quote(value, quote):
+    escaped = False
+    for char in value:
+        if char == quote and not escaped:
+            return True
+        # Single quotes in Node and npm dotenv do not use backslash escapes.
+        if quote == '"' and char == '\\' and not escaped:
+            escaped = True
+        else:
+            escaped = False
+    return False
+
+
 def line_number(content, key):
-    key = key.lstrip('\ufeff')
-    content = content.lstrip('\ufeff')
-    match = re.search(r'^[ \t]*(?:export[ \t]+)?' + re.escape(key) + r'[ \t]*(?:[=:]|$)',
-                      content, re.MULTILINE)
-    return content.count('\n', 0, match.start()) + 1 if match else None
+    return _line_numbers(content).get(key.lstrip('\ufeff'))
 
 
 def compare(readings, content):
@@ -54,9 +132,9 @@ def compare(readings, content):
     for parser_index, name in enumerate(names):
         for key_index, key in enumerate(readings[name]['values']):
             first_seen.setdefault(key, (PARSERS.index(name), key_index))
+    numbers = _line_numbers(content)
     keys = sorted(first_seen, key=lambda key: (
-        line_number(content, key) if line_number(content, key) is not None else float('inf'),
-        first_seen[key]))
+        numbers.get(key.lstrip('\ufeff'), float('inf')), first_seen[key]))
     rows = []
     for key in keys:
         groups = []
@@ -71,7 +149,7 @@ def compare(readings, content):
         if len(groups) == 1:
             continue
         groups.sort(key=lambda group: (-len(group['parsers']), PARSERS.index(group['parsers'][0])))
-        rows.append({'key': key, 'line': line_number(content, key), 'groups': [
+        rows.append({'key': key, 'line': numbers.get(key.lstrip('\ufeff')), 'groups': [
             {'label': chr(65 + i), 'parsers': group['parsers'],
              'kind': classify(groups[0]['value'], group['value']) if i else None,
              'value': group['value']}

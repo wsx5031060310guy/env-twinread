@@ -1,7 +1,9 @@
 """Read a file using installed .env parsers."""
 
+import ast
 import json
 from importlib.metadata import version
+import os
 from pathlib import Path
 import re
 import shutil
@@ -17,19 +19,20 @@ if (!util.parseEnv) { console.log(JSON.stringify({missing: process.version})); p
 console.log(JSON.stringify({version: process.version, values: util.parseEnv(fs.readFileSync(process.argv[1], "utf8"))}));'''
 DOTENV_SCRIPT = '''const fs = require("fs");
 let resolved;
-try { resolved = require.resolve("dotenv", {paths: [require("path").dirname(process.argv[1]), process.cwd()]}); }
+try { resolved = require.resolve("dotenv", {paths: [require("path").dirname(process.argv[1]), process.cwd(), process.env.ENV_TWINREAD_NODE_CACHE]}); }
 catch (_) { console.log(JSON.stringify({missing: true})); process.exit(0); }
 const dotenv = require(resolved);
 console.log(JSON.stringify({version: require(require("path").join(require("path").dirname(require("path").dirname(resolved)), "package.json")).version,
   values: dotenv.parse(fs.readFileSync(process.argv[1]))}));'''
 
 
-def _run(args):
-    return subprocess.run(args, capture_output=True, text=True, encoding='utf-8', timeout=30, check=False)
+def _run(args, env=None):
+    return subprocess.run(args, capture_output=True, text=True, encoding='utf-8',
+                          timeout=30, check=False, env=env)
 
 
 def _first_error(process):
-    return next((line[:300] for line in process.stderr.splitlines() if line.strip()),
+    return next((line for line in process.stderr.splitlines() if line.strip()),
                 'parser failed')
 
 
@@ -41,11 +44,13 @@ def _safe_error(raw, path, parser):
         invalid = re.search(r'("(?:\\.|[^"\\])*") is not a valid key name', raw)
         if invalid:
             try:
-                key = json.loads(invalid.group(1))
-                for number, line in enumerate(path.read_text(encoding='utf-8-sig').splitlines(), 1):
-                    if line.split('=', 1)[0] == key:
-                        return f'invalid key name at line {number}'
-            except (ValueError, OSError):
+                # kubectl uses Go %q, which includes escapes such as \v and \a.
+                key = ast.literal_eval(invalid.group(1))
+                with path.open(encoding='utf-8-sig', errors='replace', newline='') as source:
+                    for number, line in enumerate(source.read().split('\n'), 1):
+                        if line.removesuffix('\r').lstrip().split('=', 1)[0] == key:
+                            return f'invalid key name at line {number}'
+            except (ValueError, SyntaxError, OSError):
                 pass
             return 'invalid key name'
     return 'failed (rerun with --show-values to see the message)'
@@ -71,13 +76,18 @@ def parse(name, path):
             return {'status': 'skipped', 'reason': 'node not found'}
         script = NODE_SCRIPT if name == 'node' else DOTENV_SCRIPT
         try:
-            result = _run(['node', '-e', script, str(path)])
+            env = None
+            if name == 'dotenv':
+                env = os.environ.copy()
+                cache = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache')
+                env['ENV_TWINREAD_NODE_CACHE'] = str(cache / 'env-twinread' / 'node')
+            result = _run(['node', '-e', script, str(path)], env=env)
             if result.returncode:
                 return _error(_first_error(result), path, name)
             data = json.loads(result.stdout)
             if 'missing' in data:
                 reason = (f"node {data['missing']} has no util.parseEnv" if name == 'node'
-                          else 'dotenv not installed near the file')
+                          else 'not installed (run env-twinread --install-js, or run from a project that has it)')
                 return {'status': 'skipped', 'reason': reason}
             return {'status': 'ok', 'version': data['version'], 'values': data['values']}
         except (subprocess.TimeoutExpired, ValueError, OSError) as exc:

@@ -3,10 +3,13 @@
 import argparse
 import json
 from pathlib import Path
+import os
+import shutil
+import subprocess
+import sys
 
 from . import __version__
 from .compare import PARSERS, UNDEFINED, compare
-from .parsers import parse
 
 
 DESCRIPTIONS = {
@@ -29,7 +32,39 @@ DESCRIPTIONS = {
 
 class Parser(argparse.ArgumentParser):
     def error(self, message):
+        self.print_usage(sys.stderr)
+        self.fail(message)
+
+    def fail(self, message):
         self.exit(3, f'{self.prog}: error: {message}\n')
+
+
+def _install_js():
+    if not shutil.which('npm'):
+        return 'npm not found'
+    cache = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'env-twinread' / 'node'
+    try:
+        cache.mkdir(parents=True, exist_ok=True)
+        command = ['npm', 'install', '--no-save', '--no-package-lock', '--no-audit',
+                   '--no-fund', 'dotenv@18.0.10']
+        print('Installing npm dotenv in ' + str(cache), file=sys.stderr)
+        result = subprocess.run(command, cwd=cache, capture_output=True, text=True,
+                                encoding='utf-8', timeout=120, check=False)
+        if result.stdout:
+            print(result.stdout, end='', file=sys.stderr)
+        if result.stderr:
+            print(result.stderr, end='', file=sys.stderr)
+        if result.returncode:
+            return f'npm exited with status {result.returncode}'
+        try:
+            package = json.loads((cache / 'node_modules' / 'dotenv' / 'package.json').read_text())
+            if package.get('version') != '18.0.10':
+                return 'npm did not install dotenv 18.0.10 in the cache'
+        except (OSError, ValueError):
+            return 'npm did not install dotenv 18.0.10 in the cache'
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return str(exc)
+    return None
 
 
 def _visible_value(value):
@@ -55,24 +90,56 @@ def _parser_display(name, result, show_values):
 
 
 def main(argv=None):
-    args_parser = Parser(prog='env-twinread')
-    args_parser.add_argument('file')
-    args_parser.add_argument('--json', action='store_true')
-    args_parser.add_argument('--show-values', action='store_true')
-    args_parser.add_argument('--parsers')
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(errors='backslashreplace')
+    args_parser = Parser(prog='env-twinread',
+                         description='Compare how .env parsers read the same file.')
+    args_parser.add_argument('file', nargs='?', metavar='PATH', help='path to the .env file to compare')
+    args_parser.add_argument('--json', action='store_true', help='print a machine-readable report')
+    args_parser.add_argument('--show-values', action='store_true',
+                             help='include values and raw parser errors (use locally)')
+    args_parser.add_argument('--libs', dest='libs', metavar='LIST',
+                             help='comma-separated parsers: ' + ', '.join(PARSERS))
+    args_parser.add_argument('--parsers', dest='libs', metavar='LIST',
+                             help='alias for --libs (same comma-separated parser names)')
+    args_parser.add_argument('--install-js', action='store_true',
+                             help='install npm dotenv in the user cache, then compare if PATH is given')
+    args_parser.add_argument('--version', action='version', version=f'env-twinread {__version__}',
+                             help='print version and exit')
     args = args_parser.parse_args(argv)
+    if args.file is None and not args.install_js:
+        args_parser.error('the following arguments are required: PATH')
     names = PARSERS
-    if args.parsers is not None:
-        requested = args.parsers.split(',')
-        if not requested or any(name not in PARSERS for name in requested):
-            args_parser.error('unknown parser in --parsers')
+    if args.libs is not None:
+        requested = args.libs.split(',')
+        if any(not name.strip() for name in requested):
+            args_parser.fail('--libs is empty')
+        unknown = next((name for name in requested if name not in PARSERS), None)
+        if unknown is not None:
+            args_parser.fail(f'unknown parser in --libs: {unknown} (known: {", ".join(PARSERS)})')
         names = tuple(name for name in PARSERS if name in requested)
-    path = Path(args.file)
-    if not path.is_file():
-        args_parser.error(f'not a file: {args.file}')
+    if args.file is not None:
+        path = Path(args.file)
+        try:
+            if path.is_dir():
+                raise IsADirectoryError(f'{args.file} is a directory')
+            with path.open(encoding='utf-8', errors='replace', newline='') as source:
+                content = source.read()
+        except OSError as exc:
+            args_parser.fail(f'cannot read {args.file}: {exc.strerror or exc}')
+    if args.install_js:
+        failure = _install_js()
+        if failure:
+            args_parser.fail(f'--install-js failed: {failure}')
+        if args.file is None:
+            return 0
     absolute = path.resolve()
+    try:
+        from .parsers import parse
+    except ImportError:
+        args_parser.fail('python-dotenv is not installed')
     readings = {name: parse(name, absolute) for name in names}
-    rows, total = compare(readings, path.read_text(encoding='utf-8', errors='replace'))
+    rows, total = compare(readings, content)
     ok_count = sum(result['status'] == 'ok' for result in readings.values())
     exit_code = (2 if ok_count < 2 else
                  1 if rows or any(result['status'] == 'error' for result in readings.values()) else 0)
@@ -90,19 +157,29 @@ def main(argv=None):
             else:
                 entry['reason'] = result['reason']
             public_parsers[name] = entry
+        libraries = []
+        for name, entry in public_parsers.items():
+            library = {'name': name, 'status': entry['status'],
+                       'version': entry.get('version'), 'reason': entry.get('reason')}
+            for key in ('keys', 'error'):
+                if key in entry:
+                    library[key] = entry[key]
+            libraries.append(library)
         public_rows = []
         for row in rows:
             groups = []
             for group in row['groups']:
                 entry = {key: group[key] for key in ('label', 'parsers', 'kind')}
+                entry['libraries'] = group['parsers']
+                entry['kind_text'] = DESCRIPTIONS[group['kind']] if group['kind'] else None
                 if args.show_values:
                     entry['value'] = _visible_value(group['value'])
                 groups.append(entry)
             public_rows.append({'key': row['key'], 'line': row['line'], 'groups': groups})
         print(json.dumps({'tool': 'env-twinread', 'version': __version__, 'file': args.file,
-                          'parsers': public_parsers, 'keys': public_rows,
+                          'parsers': public_parsers, 'libraries': libraries, 'keys': public_rows,
                           'summary': {'keys': total, 'differ': len(rows), 'exit_code': exit_code}},
-                         ensure_ascii=False))
+                         ensure_ascii=True))
     else:
         print(f'env-twinread {__version__}  {args.file}')
         read_by = [_parser_display(name, result, args.show_values)

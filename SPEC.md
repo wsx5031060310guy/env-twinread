@@ -57,7 +57,7 @@
 ### 錯誤訊息遮蔽
 
 解析器的錯誤訊息可能含有值的片段。例如多行值會讓 kubectl 回報 `"line2\"" is not a valid key name`。所以**預設不輸出原始錯誤訊息**：
-- kubectl 的 `error: "<片段>" is not a valid key name...`：片段是 Go 的 `%q` 字串，先用 `json.loads('"' + 片段 + '"')` 還原，再到原始檔裡找第一個「`=` 前面的部分（沒有 `=` 就是整行，去掉行尾換行）」等於片段的行。輸出 `invalid key name at line N`；找不到行就只輸出 `invalid key name`。
+- kubectl 的 `error: "<片段>" is not a valid key name...`：片段是 Go 的 `%q` 字串，先用 `ast.literal_eval` 還原，再到原始檔裡找第一個「`=` 前面的部分（沒有 `=` 就是整行，去掉行尾換行）」等於片段的行。輸出 `invalid key name at line N`；找不到行就只輸出 `invalid key name`。
 - kubectl 的 `cannot add key "<鍵>", another key by that name already exists`：輸出 `duplicate key <鍵>`。鍵名不是秘密，可以印。
 - 其他錯誤一律輸出 `failed (rerun with --show-values to see the message)`。
 - 加 `--show-values` 時，輸出 stderr 第一個非空行的原文（最多 300 字）。
@@ -89,7 +89,7 @@
 | `backslashes` | 去掉所有 `\` 後兩者相等 | backslash escapes handled differently |
 | `other` | 以上都不成立 | different value |
 
-6. **行號**：先把檔案內容開頭的 BOM（`﻿`）去掉，鍵名開頭的 BOM 也去掉。用 `^[ \t]*(?:export[ \t]+)?<鍵>[ \t]*(?:[=:]|$)`（多行模式）找第一個符合的行，行號從 1 開始，找不到就是 `null`。
+6. **行號**：先把檔案內容開頭的 BOM（`﻿`）去掉，鍵名開頭的 BOM 也去掉。依 `\n` 計算實際行號，從 1 開始；略過引號跨行值內的續行，找第一個符合鍵名的定義行。若解析器讀到的鍵不在索引中，就依原始行的 `=` 前片段（沒有 `=` 則取整行）補查，包含續行與單獨 `\r` 後的片段；找不到就是 `null`。同一份檔案只掃描一次以建立鍵到行號的索引。
 7. **鍵的順序**：依行號排序，沒有行號的排最後；行號相同（或都沒有）時，依「標準順序裡第一個有這個鍵的解析器、該解析器輸出中的順序」排序。
 
 鍵名在文字輸出時，如果 `key.isprintable()` 為假，就改印 `repr(key)`。這樣 Node 讀進鍵名的 BOM 會顯示成 `'﻿A'`。
@@ -101,7 +101,7 @@
 | 0 | 至少 2 個解析器 ok，所有鍵一致，而且沒有任何解析器 error |
 | 1 | 有鍵不一致，或有解析器 error（無法讀這份檔案本身就是一種差異），而且至少 2 個解析器 ok |
 | 2 | ok 的解析器少於 2 個，無法比對 |
-| 3 | 檔案不存在、不是檔案，或參數錯誤（argparse 的錯誤也要回 3，不是 2） |
+| 3 | 檔案不存在、不是檔案、無法讀取，或參數錯誤（argparse 的錯誤也要回 3，不是 2） |
 
 ## 輸出
 
