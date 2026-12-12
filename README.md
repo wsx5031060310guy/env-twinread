@@ -41,7 +41,7 @@ Without it, `dotenv` appears under `skipped`, and the groups and number of readi
 
 ```console
 $ env-twinread demo.env
-env-twinread 0.2.0  demo.env
+env-twinread 0.2.1  demo.env
 read by: python-dotenv 1.2.4, node v24.23.0, dotenv 18.0.10, compose 5.8.1, kubectl v1.36.1
 skipped: none
 failed: none
@@ -160,6 +160,23 @@ No single spelling satisfies all five parsers. Quoting `PASS="abc#123"` fixes No
 [`skills/env-twinread/SKILL.md`](https://github.com/wsx5031060310guy/env-twinread/blob/main/skills/env-twinread/SKILL.md) is an agent skill telling an agent when to run `env-twinread`, how to read the report and which fix to apply for each kind of difference.
 
 Sister tool: [csv-twinread](https://github.com/wsx5031060310guy/csv-twinread) compares how pandas and DuckDB read the same CSV.
+
+## Development
+
+Use Python 3.11 or newer and pip 25.1 or newer to install the development dependency group from `pyproject.toml`:
+
+```sh
+python -m pip install -e . --group dev
+```
+
+To run tests with the npm dotenv parser, install its pinned dependency first:
+
+```sh
+npm ci --prefix tests --ignore-scripts
+python -m pytest
+```
+
+Build a source distribution with `python -m build`; the development group includes `build`.
 
 ## License
 

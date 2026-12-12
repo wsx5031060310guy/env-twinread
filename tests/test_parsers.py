@@ -1,7 +1,6 @@
 import os
 from pathlib import Path
 import shutil
-import subprocess
 
 import pytest
 
@@ -80,10 +79,6 @@ def test_fixture_reading(parser, fixture, monkeypatch):
         pytest.skip('error case tested separately')
     if parser in ('node', 'dotenv') and not shutil.which('node'):
         pytest.skip('node unavailable')
-    if parser == 'node':
-        version = subprocess.run(['node', '--version'], capture_output=True, text=True, check=True).stdout
-        if not version.startswith('v24.'):
-            pytest.skip('SPEC expectations use Node 24')
     if parser == 'dotenv' and not (FIXTURES.parent / 'node_modules' / 'dotenv').exists():
         pytest.skip('npm dotenv unavailable')
     if parser == 'compose' and not shutil.which('docker'):
@@ -94,6 +89,8 @@ def test_fixture_reading(parser, fixture, monkeypatch):
     result = parse(parser, (FIXTURES / f'{fixture}.env').resolve())
     if result['status'] == 'skipped':
         pytest.skip(result['reason'])
+    if parser == 'node' and result['status'] == 'ok' and not result.get('version', '').startswith('v24.'):
+        pytest.skip('SPEC expectations use Node 24')
     assert result['status'] == 'ok', result
     assert result['values'] == EXPECTED[parser][fixture]
     assert result['version']

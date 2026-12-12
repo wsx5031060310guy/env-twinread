@@ -25,7 +25,7 @@ def test_hash_json_and_parser_order():
     assert result.returncode == 1
     data = json.loads(result.stdout)
     assert data['tool'] == 'env-twinread'
-    assert data['version'] == '0.2.0'
+    assert data['version'] == '0.2.1'
     assert list(data['parsers']) == ['python-dotenv', 'node']
     assert data['summary'] == {'keys': 1, 'differ': 1, 'exit_code': 1}
     assert data['keys'][0]['key'] == 'PASS'
@@ -145,14 +145,17 @@ ACCEPTANCE = {
 def test_spec_acceptance_with_all_parsers(fixture):
     if not shutil.which('node'):
         pytest.skip('node unavailable')
-    node = subprocess.run(['node', '--version'], capture_output=True, text=True).stdout
-    if not node.startswith('v24.'):
-        pytest.skip('SPEC expectations use Node 24')
     env = os.environ.copy()
     env.pop('TWINREAD_UNSET', None)
     result = subprocess.run([sys.executable, '-m', 'env_twinread.cli', str(FIXTURES / f'{fixture}.env'), '--json'],
                             capture_output=True, text=True, env=env, timeout=60)
     data = json.loads(result.stdout)
+    node = data['parsers']['node']
+    if node['status'] == 'skipped':
+        pytest.skip('SPEC expectations use Node 24')
+    assert node['status'] == 'ok', node
+    if not node.get('version', '').startswith('v24.'):
+        pytest.skip('SPEC expectations use Node 24')
     skipped = [name for name, p in data['parsers'].items() if p['status'] == 'skipped']
     if skipped:
         pytest.skip(f'parsers unavailable: {skipped}')

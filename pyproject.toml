@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "env-twinread"
-version = "0.2.0"
+version = "0.2.1"
 description = "Read one .env file with python-dotenv, Node, npm dotenv, docker compose and kubectl, and list the keys they read differently"
 readme = "README.md"
 keywords = ["dotenv", "env", "docker-compose", "kubernetes", "nodejs", "configuration", "agent-skills"]
@@ -27,8 +27,10 @@ env-twinread = "env_twinread.cli:main"
 
 [dependency-groups]
 dev = [
+    "build>=1.2",
     "hypothesis>=6,<7",
     "pytest>=8",
+    "python-dotenv==1.2.4",
 ]
 
 [tool.uv]

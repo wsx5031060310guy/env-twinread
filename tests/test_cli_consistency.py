@@ -20,7 +20,7 @@ def run(*args, env=None):
 
 def test_version_works_without_file():
     result = run('--version')
-    assert (result.returncode, result.stdout, result.stderr) == (0, 'env-twinread 0.2.0\n', '')
+    assert (result.returncode, result.stdout, result.stderr) == (0, 'env-twinread 0.2.1\n', '')
 
 
 def test_libs_alias_keeps_parsers_and_validates_values():
@@ -45,6 +45,17 @@ def test_help_explains_options_and_parser_names():
     for text in ('Compare how', 'PATH', '--libs LIST', '--parsers LIST', '--install-js',
                  '--version', 'python-dotenv', 'node', 'dotenv', 'compose', 'kubectl'):
         assert text in result.stdout
+
+
+def test_help_explains_all_exit_codes():
+    result = run('--help')
+    assert result.returncode == 0
+    help_text = ' '.join(result.stdout.split())
+    for meaning in ('0 At least two parsers ran and read every key the same way',
+                    '1 Some keys differ, or a parser could not read the file at all',
+                    '2 Fewer than two parsers could run, so nothing was compared',
+                    '3 File not found, unreadable, bad arguments, missing required Python dependency, or --install-js failure'):
+        assert meaning in help_text
 
 
 def test_json_libraries_and_groups_keep_old_fields():

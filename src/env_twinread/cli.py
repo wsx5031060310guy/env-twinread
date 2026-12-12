@@ -92,8 +92,17 @@ def _parser_display(name, result, show_values):
 def main(argv=None):
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(errors='backslashreplace')
-    args_parser = Parser(prog='env-twinread',
-                         description='Compare how .env parsers read the same file.')
+    args_parser = Parser(
+        prog='env-twinread',
+        description='Compare how .env parsers read the same file.',
+        epilog=('Exit codes:\n'
+                '  0  At least two parsers ran and read every key the same way\n'
+                '  1  Some keys differ, or a parser could not read the file at all\n'
+                '  2  Fewer than two parsers could run, so nothing was compared\n'
+                '  3  File not found, unreadable, bad arguments, missing required '
+                'Python dependency, or --install-js failure'),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     args_parser.add_argument('file', nargs='?', metavar='PATH', help='path to the .env file to compare')
     args_parser.add_argument('--json', action='store_true', help='print a machine-readable report')
     args_parser.add_argument('--show-values', action='store_true',
