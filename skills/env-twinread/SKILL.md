@@ -35,11 +35,11 @@ The same `.env` line can give each tool a different value, and none of them rais
    | Code | Meaning |
    |---|---|
    | 0 | Every parser that ran read every key the same way. |
-   | 1 | Some keys differ, or a parser could not read the file at all (see `failed`). |
+   | 1 | Some keys differ, or a parser could not read the file at all (see `parsers.<name>.status` in JSON). |
    | 2 | Fewer than two parsers could run, so nothing was compared. |
    | 3 | File not found or bad arguments. |
 
-3. For each key, `groups` shows which parsers agree. Group `A` is the largest; every other group has a `kind` that says how it differs from `A`.
+3. In JSON, `keys[].groups` shows which parsers agree for each key. Group `A` is the largest; every other group has a `kind` that says how it differs from `A`. Skipped or failed parsers appear in `parsers` with a `status` and `reason`; `skipped` and `failed` are headings in the text report, not top-level JSON fields.
 
 4. Fix the file, then run again until the parsers this project uses agree:
 
