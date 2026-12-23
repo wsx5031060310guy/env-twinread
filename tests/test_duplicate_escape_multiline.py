@@ -38,6 +38,17 @@ def _rows(path, content, parsers):
     ('A: 1\nA=2#x\n', {'python_dotenv': '2#x', 'dotenv': '2'}, 1),
     ('A: 1\nA=2#x\n', {'node': '2', 'compose': '2#x'}, 1),
     ('export A: 1\nX=1\nA=2#x\n', {'python_dotenv': '2#x', 'node': '2'}, 3),
+    # npm dotenv needs the ':' right after the key and whitespace after it; compose does not.
+    ('A:1\nA=2#x\n', {'python_dotenv': '2#x', 'dotenv': '2'}, 2),
+    ('A :1\nA=2#x\n', {'python_dotenv': '2#x', 'dotenv': '2'}, 2),
+    ('A : 1\nA=2#x\n', {'python_dotenv': '2#x', 'dotenv': '2'}, 2),
+    ('A\t: 1\nA=2#x\n', {'python_dotenv': '2#x', 'dotenv': '2'}, 2),
+    ('export A:1\nA=2#x\n', {'python_dotenv': '2#x', 'dotenv': '2'}, 2),
+    ('A:1\nA=2#x\n', {'node': '2', 'compose': '2#x'}, 1),
+    ('A : 1\nA=2#x\n', {'dotenv': '2', 'compose': '2#x'}, 1),
+    ('A:\t1\nA=2#x\n', {'python_dotenv': '2#x', 'dotenv': '2'}, 1),
+    ('A:\nX=1\nA=2#x\n', {'python_dotenv': '2#x', 'dotenv': '2'}, 1),
+    ('A:\r\nX=1\r\nA=2#x\r\n', {'python_dotenv': '2#x', 'dotenv': '2'}, 1),
     # Only python-dotenv and kubectl read a key without a separator.
     ('A\nA=2#x\n', {'node': '2', 'compose': '2#x'}, 2),
     ('A\nA=2#x\n', {'python_dotenv': '2#x', 'node': '2'}, 1),

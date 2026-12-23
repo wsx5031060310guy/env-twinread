@@ -69,7 +69,7 @@ def _line_numbers(content):
     numbers = {}
     raw_numbers = {}
     aliases = {'python-dotenv': {}, 'compose': {}}
-    # Definitions that only some parsers read: 'KEY: value' and a bare 'KEY'.
+    # Definitions that only some parsers read: 'KEY: value', 'KEY:value', and a bare 'KEY'.
     partial = {name: {} for name in PARSERS}
 
     def define(assignment, number):
@@ -156,7 +156,9 @@ def _assignment(line):
     readers = PARSERS
     if colon and (equal < 0 or (colon.end() <= equal and colon_space)):
         key, value = colon.group(1), line[colon.end():].lstrip(' \t')
-        readers = ('dotenv', 'compose')
+        # npm dotenv needs the ':' right after the key and whitespace or a line end after it.
+        npm_reads = re.match(r':(\s|$)', line[colon.end(1):])
+        readers = ('dotenv', 'compose') if npm_reads else ('compose',)
     elif equal >= 0:
         key, value = line[:equal].rstrip(' \t'), line[equal + 1:].lstrip(' \t')
     else:
