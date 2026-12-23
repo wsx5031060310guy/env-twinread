@@ -56,6 +56,9 @@ def test_value_with_several_equals_keeps_definition_line(content, key, line):
     ("X=1\nexport 'KEY'=a=b\n", 'KEY', 2),
     ("X=1\n'KEY'=a#b\n", 'KEY', 2),
     ("X=1\nexport 'KEY'=a=b\n", "'KEY'", 2),
+    # python-dotenv also accepts ':' inside a single-quoted key.
+    ("X=1\nexport 'A:b'=c=d\n", 'A:b', 2),
+    ("X=1\n'A:b'=c#d\n", 'A:b', 2),
     ('X=1\nexport\tKEY="a #b=c" # note\n', 'KEY', 2),
     ('X=1\nexport  KEY=a=b\n', 'KEY', 2),
     ('export NOTE="see #\nexport KEY=1"\nexport KEY=2\n', 'KEY', 3),

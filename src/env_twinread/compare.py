@@ -82,7 +82,7 @@ def _line_numbers(content):
         key, value = assignment
         numbers.setdefault(key, number)
         # compose ends a key at ':' even before '='; python-dotenv unquotes 'KEY'.
-        alternate = re.match(r"([^:]+):|'([^']+)'$", key)
+        alternate = re.match(r"'([^']+)'$|([^:]+):", key)
         if alternate:
             alternate_numbers.setdefault(alternate.group(1) or alternate.group(2), number)
         if value and value[0] in "\"'`" and not _closes_quote(value[1:], value[0]):
