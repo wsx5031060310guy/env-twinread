@@ -4,6 +4,20 @@ import re
 
 PARSERS = ('python-dotenv', 'node', 'dotenv', 'compose', 'kubectl')
 UNDEFINED = object()
+ESCAPES = {'a': '\a', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t', 'v': '\v'}
+
+
+def _without_escapes(value):
+    """Decode escapes such as \\n and drop other backslashes, for comparison only."""
+    decoded = re.sub(r'\\([abfnrtv])', lambda match: ESCAPES[match.group(1)], value)
+    return decoded.replace('\\', '')
+
+
+def _cut_at_first_line(full, part):
+    """Whether part is only the first line of a quoted value that spans lines."""
+    if part[:1] not in ('"', "'", '`'):
+        return False
+    return _without_escapes(full.replace('\r\n', '\n')).startswith(_without_escapes(part[1:]) + '\n')
 
 
 def classify(a, x):
@@ -28,8 +42,14 @@ def classify(a, x):
     if any(x.startswith(quote + a + quote) and x[len(a) + 2:].lstrip().startswith('#')
            for quote in "\"'"):
         return 'comment_kept'
+    quoted = re.match(r'"((?:\\.|[^"\\])*)"\s*#', x, re.DOTALL)
+    if quoted and _without_escapes(quoted.group(1)) == _without_escapes(a):
+        return 'comment_kept'
     if x.strip() == a.strip():
         return 'whitespace'
+    # A '$' on a line the other parser never reached says nothing about expansion.
+    if _cut_at_first_line(a, x) or _cut_at_first_line(x, a):
+        return 'other'
     if '$' in x and '$' not in a:
         return 'not_expanded'
     if '$' in a and '$' not in x:
@@ -38,7 +58,8 @@ def classify(a, x):
         return 'dollar_escape'
     if x.strip('`') == a.strip('`'):
         return 'backticks'
-    if x.replace('\\', '') == a.replace('\\', ''):
+    if (x.replace('\\', '') == a.replace('\\', '')
+            or _without_escapes(x) == _without_escapes(a)):
         return 'backslashes'
     return 'other'
 
@@ -48,6 +69,17 @@ def _line_numbers(content):
     numbers = {}
     raw_numbers = {}
     aliases = {'python-dotenv': {}, 'compose': {}}
+    # Definitions that only some parsers read: 'KEY: value' and a bare 'KEY'.
+    partial = {name: {} for name in PARSERS}
+
+    def define(assignment, number):
+        key, _, readers = assignment
+        if readers == PARSERS:
+            numbers.setdefault(key, number)
+        else:
+            for name in readers:
+                partial[name].setdefault(key, number)
+
     quote = None
     skipped = []
     ambiguous_quote = False
@@ -70,7 +102,7 @@ def _line_numbers(content):
                     for skipped_number, skipped_line in skipped:
                         assignment = _assignment(skipped_line)
                         if assignment is not None:
-                            numbers.setdefault(assignment[0], skipped_number)
+                            define(assignment, skipped_number)
                 quote = None
                 skipped.clear()
             else:
@@ -79,8 +111,8 @@ def _line_numbers(content):
         assignment = _assignment(line)
         if assignment is None:
             continue
-        key, value = assignment
-        numbers.setdefault(key, number)
+        key, value, _ = assignment
+        define(assignment, number)
         # compose ends a key at ':' even before '='; python-dotenv unquotes 'KEY'.
         alternate = re.match(r"'([^']+)'$|([^:]+):", key)
         if alternate:
@@ -95,21 +127,25 @@ def _line_numbers(content):
         for number, line in skipped:
             assignment = _assignment(line)
             if assignment is not None:
-                numbers.setdefault(assignment[0], number)
-    return numbers, aliases, raw_numbers
+                define(assignment, number)
+    return numbers, partial, aliases, raw_numbers
 
 
 def _find_line(index, key, parsers=PARSERS):
-    """Locate a key, using only the aliases of the parsers that read it."""
-    numbers, aliases, raw_numbers = index
+    """Locate a key, using only definitions and aliases of the parsers that read it."""
+    numbers, partial, aliases, raw_numbers = index
     key = key.lstrip('\ufeff')
+    lines = [partial[name][key] for name in parsers if key in partial[name]]
     if key in numbers:
-        return numbers[key]
+        lines.append(numbers[key])
+    if lines:
+        return min(lines)
     lines = [aliases[name][key] for name in parsers if key in aliases.get(name, {})]
     return min(lines) if lines else raw_numbers.get(key)
 
 
 def _assignment(line):
+    """Return the key, the raw value, and the parsers that read this form of line."""
     line = line.lstrip(' \t')
     if not line or line.startswith('#'):
         return None
@@ -117,13 +153,16 @@ def _assignment(line):
     equal = line.find('=')
     colon = re.match(r'^([^=:\s]+)[ \t]*:[ \t]*', line)
     colon_space = colon and any(char in ' \t' for char in line[colon.end(1):colon.end()])
+    readers = PARSERS
     if colon and (equal < 0 or (colon.end() <= equal and colon_space)):
         key, value = colon.group(1), line[colon.end():].lstrip(' \t')
+        readers = ('dotenv', 'compose')
     elif equal >= 0:
         key, value = line[:equal].rstrip(' \t'), line[equal + 1:].lstrip(' \t')
     else:
         key, value = line.rstrip(' \t'), ''
-    return (key, value) if key else None
+        readers = ('python-dotenv', 'kubectl')
+    return (key, value, readers) if key else None
 
 
 def _closes_quote(value, quote):
