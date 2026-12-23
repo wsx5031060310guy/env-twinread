@@ -24,6 +24,10 @@ def classify(a, x):
         return 'cut_at_hash'
     if x.startswith(a) and x[len(a):].lstrip().startswith('#'):
         return 'comment_kept'
+    # The other parser kept both the quotes and the comment after them.
+    if any(x.startswith(quote + a + quote) and x[len(a) + 2:].lstrip().startswith('#')
+           for quote in "\"'"):
+        return 'comment_kept'
     if x.strip() == a.strip():
         return 'whitespace'
     if '$' in x and '$' not in a:
@@ -43,6 +47,7 @@ def _line_numbers(content):
     """Index assignments and raw lines for keys read by other parsers."""
     numbers = {}
     raw_numbers = {}
+    alternate_numbers = {}
     quote = None
     skipped = []
     ambiguous_quote = False
@@ -76,18 +81,23 @@ def _line_numbers(content):
             continue
         key, value = assignment
         numbers.setdefault(key, number)
+        # compose ends a key at ':' even before '='; python-dotenv unquotes 'KEY'.
+        alternate = re.match(r"([^:]+):|'([^']+)'$", key)
+        if alternate:
+            alternate_numbers.setdefault(alternate.group(1) or alternate.group(2), number)
         if value and value[0] in "\"'`" and not _closes_quote(value[1:], value[0]):
             quote = value[0]
             skipped = []
-            ambiguous_quote = quote == '"' and value.endswith('\\"')
+            ambiguous_quote = quote == '"' and re.search(r'\\"[ \t]*(#.*)?$', value)
     # With no closing quote, other parsers may treat the following lines as keys.
     if quote is not None:
         for number, line in skipped:
             assignment = _assignment(line)
             if assignment is not None:
                 numbers.setdefault(assignment[0], number)
-    for key, number in raw_numbers.items():
-        numbers.setdefault(key, number)
+    for fallback in (alternate_numbers, raw_numbers):
+        for key, number in fallback.items():
+            numbers.setdefault(key, number)
     return numbers
 
 

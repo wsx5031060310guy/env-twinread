@@ -80,7 +80,7 @@ Only compare parsers with `status == ok`.
 | `has_value` | a is None | has a value where others have none |
 | `quotes_kept` | `len(x) >= 2`, x starts and ends with the same `"` or `'`, and a does not start and end with the same quote | surrounding quotes kept in the value |
 | `cut_at_hash` | x is a prefix of a, and `a[len(x):].lstrip()` starts with `#` | value stops at '#' |
-| `comment_kept` | a is a prefix of x, and `x[len(a):].lstrip()` starts with `#` | text after ' #' kept in the value |
+| `comment_kept` | a is a prefix of x, and `x[len(a):].lstrip()` starts with `#`; or x is `a` wrapped in one pair of `"` or `'` followed by such a comment (`"a#b" # note`) | text after ' #' kept in the value |
 | `whitespace` | `x.strip() == a.strip()` | leading/trailing spaces differ |
 | `not_expanded` | x contains `$` and a does not | ${VAR} not expanded |
 | `expanded` | a contains `$` and x does not | ${VAR} expanded |
@@ -89,7 +89,7 @@ Only compare parsers with `status == ok`.
 | `backslashes` | removing all `\` makes both equal | backslash escapes handled differently |
 | `other` | none of the above hold | different value |
 
-6. **Line numbers**: First strip any leading BOM (`﻿`) from the file content, and strip any leading BOM from the key name as well. Count actual 1-based line numbers by `\n`; skip continuation lines inside quoted multiline values, and find the first definition line matching the key name. If a key read by a parser is not in the index, fall back to looking up the raw line's prefix before `=` (or the whole line if there is no `=`), including continuation lines and segments after a standalone `\r`; if not found, use `null`. Scan each file only once to build the key-to-line-number index.
+6. **Line numbers**: First strip any leading BOM (`﻿`) from the file content, and strip any leading BOM from the key name as well. Count actual 1-based line numbers by `\n`; skip continuation lines inside quoted multiline values, and find the first definition line matching the key name. If a key read by a parser is not in the index, first try definition lines whose key is written `KEY:...` (compose ends the key at `:` even when `=` follows) or `'KEY'` (python-dotenv removes the quotes), then fall back to looking up the raw line's prefix before `=` (or the whole line if there is no `=`), including continuation lines and segments after a standalone `\r`; if not found, use `null`. Scan each file only once to build the key-to-line-number index.
 7. **Key order**: Sort by line number, with keys without a line number placed last; when line numbers are equal (or both absent), sort by the first parser in canonical order that has the key, and then by the key's position in that parser's output.
 
 In text output, if `key.isprintable()` is false, print `repr(key)` instead. That way, a BOM that Node reads into a key name is displayed as `'﻿A'`.
