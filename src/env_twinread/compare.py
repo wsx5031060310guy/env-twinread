@@ -44,10 +44,10 @@ def classify(a, x):
 
 
 def _line_numbers(content):
-    """Index assignments and raw lines for keys read by other parsers."""
+    """Index assignments, parser-specific key aliases, and raw lines in one scan."""
     numbers = {}
     raw_numbers = {}
-    alternate_numbers = {}
+    aliases = {'python-dotenv': {}, 'compose': {}}
     quote = None
     skipped = []
     ambiguous_quote = False
@@ -84,7 +84,8 @@ def _line_numbers(content):
         # compose ends a key at ':' even before '='; python-dotenv unquotes 'KEY'.
         alternate = re.match(r"'([^']+)'$|([^:]+):", key)
         if alternate:
-            alternate_numbers.setdefault(alternate.group(1) or alternate.group(2), number)
+            parser = 'python-dotenv' if alternate.group(1) else 'compose'
+            aliases[parser].setdefault(alternate.group(1) or alternate.group(2), number)
         if value and value[0] in "\"'`" and not _closes_quote(value[1:], value[0]):
             quote = value[0]
             skipped = []
@@ -95,10 +96,17 @@ def _line_numbers(content):
             assignment = _assignment(line)
             if assignment is not None:
                 numbers.setdefault(assignment[0], number)
-    for fallback in (alternate_numbers, raw_numbers):
-        for key, number in fallback.items():
-            numbers.setdefault(key, number)
-    return numbers
+    return numbers, aliases, raw_numbers
+
+
+def _find_line(index, key, parsers=PARSERS):
+    """Locate a key, using only the aliases of the parsers that read it."""
+    numbers, aliases, raw_numbers = index
+    key = key.lstrip('\ufeff')
+    if key in numbers:
+        return numbers[key]
+    lines = [aliases[name][key] for name in parsers if key in aliases.get(name, {})]
+    return min(lines) if lines else raw_numbers.get(key)
 
 
 def _assignment(line):
@@ -132,7 +140,7 @@ def _closes_quote(value, quote):
 
 
 def line_number(content, key):
-    return _line_numbers(content).get(key.lstrip('\ufeff'))
+    return _find_line(_line_numbers(content), key)
 
 
 def compare(readings, content):
@@ -142,9 +150,11 @@ def compare(readings, content):
     for parser_index, name in enumerate(names):
         for key_index, key in enumerate(readings[name]['values']):
             first_seen.setdefault(key, (PARSERS.index(name), key_index))
-    numbers = _line_numbers(content)
+    index = _line_numbers(content)
+    lines = {key: _find_line(index, key, [name for name in names if key in readings[name]['values']])
+             for key in first_seen}
     keys = sorted(first_seen, key=lambda key: (
-        numbers.get(key.lstrip('\ufeff'), float('inf')), first_seen[key]))
+        float('inf') if lines[key] is None else lines[key], first_seen[key]))
     rows = []
     for key in keys:
         groups = []
@@ -159,7 +169,7 @@ def compare(readings, content):
         if len(groups) == 1:
             continue
         groups.sort(key=lambda group: (-len(group['parsers']), PARSERS.index(group['parsers'][0])))
-        rows.append({'key': key, 'line': numbers.get(key.lstrip('\ufeff')), 'groups': [
+        rows.append({'key': key, 'line': lines[key], 'groups': [
             {'label': chr(65 + i), 'parsers': group['parsers'],
              'kind': classify(groups[0]['value'], group['value']) if i else None,
              'value': group['value']}

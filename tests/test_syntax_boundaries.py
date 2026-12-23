@@ -84,6 +84,36 @@ def test_colon_key_with_equals_is_reported_in_file_order():
     assert [(row['key'], row['line']) for row in rows] == [('A:b', 1), ('A', 1), ('Z', 2)]
 
 
+@pytest.mark.parametrize('first', ['A:b=c', "'A'=c"])
+def test_alias_of_another_parser_does_not_move_a_key_read_by_node(first):
+    content = f'{first}\nNOTE="see\\" # note\nA=2#x\nend"\n'
+    raw_key = first.split('=')[0]
+    rows, _ = compare(_readings(
+        python_dotenv={raw_key: 'c', 'NOTE': 'see" # note\nA=2#x\nend'},
+        node={raw_key: 'c', 'NOTE': 'see\\', 'A': '2'},
+    ), content)
+    assert [(row['key'], row['line']) for row in rows] == [('NOTE', 2), ('A', 3)]
+
+
+@pytest.mark.parametrize(('first', 'parser'), [
+    ('A:b=c', 'compose'), ("'A'=c", 'python_dotenv'),
+])
+def test_alias_applies_when_its_parser_reads_the_key(first, parser):
+    content = f'{first}\nNOTE="see\\" # note\nA=2#x\nend"\n'
+    rows, _ = compare(_readings(**{parser: {'A': 'c'}, 'node': {'A': '2'}}), content)
+    assert [(row['key'], row['line']) for row in rows] == [('A', 1)]
+
+
+@pytest.mark.skipif(not shutil.which('node'), reason='node unavailable')
+def test_cli_keeps_line_of_key_only_node_reads(tmp_path):
+    path = tmp_path / 'synthetic.env'
+    path.write_text('A:b=c\nNOTE="see\\" # note\nA=2#x\nend"\n')
+    result = run_cli(path, '--json', '--parsers', 'python-dotenv,node')
+    assert result.returncode == 1
+    rows = json.loads(result.stdout)['keys']
+    assert [(row['key'], row['line']) for row in rows] == [('NOTE', 2), ('A', 3)]
+
+
 @pytest.mark.parametrize('parser', ['python-dotenv', 'node', 'compose'])
 def test_parsers_return_untruncated_values(tmp_path, parser):
     path = tmp_path / 'synthetic.env'
