@@ -23,7 +23,7 @@ Users: teams sharing the same `.env` file across a Python backend, a Node fronte
 - PyPI name `env-twinread`; import name `env_twinread`; command `env-twinread` (`[project.scripts] env-twinread = "env_twinread.cli:main"`).
 - `src/` layout. The only runtime dependency is `python-dotenv>=1.0`; everything else uses only the standard library. Python `>=3.11`.
 - Managed with uv: `uv run pytest` must work out of the box. Put pytest in `[dependency-groups] dev`. Commit `uv.lock`; set `[tool.uv] constraint-dependencies = ["python-dotenv==1.2.4"]`, because the acceptance values were measured with this version.
-- Define the version number only in `pyproject.toml` (`0.1.0`). Read `__version__` with `importlib.metadata.version("env-twinread")`; do not hardcode it.
+- Define the version number only in `pyproject.toml` (`0.1.0`). Read `__version__` with `importlib.metadata.version("env-twinread")`; do not hardcode it. When the package is imported from source without being installed, `__version__` is `unknown`.
 - Files:
   - `src/env_twinread/parsers.py`: the five parsers, plus availability and version detection.
   - `src/env_twinread/compare.py`: grouping, difference kinds, line numbers, and report data structures.
