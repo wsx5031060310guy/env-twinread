@@ -23,7 +23,7 @@ Users: teams sharing the same `.env` file across a Python backend, a Node fronte
 - PyPI name `env-twinread`; import name `env_twinread`; command `env-twinread` (`[project.scripts] env-twinread = "env_twinread.cli:main"`).
 - `src/` layout. The only runtime dependency is `python-dotenv>=1.0`; everything else uses only the standard library. Python `>=3.11`.
 - Managed with uv: `uv run pytest` must work out of the box. Put pytest in `[dependency-groups] dev`. Commit `uv.lock`; set `[tool.uv] constraint-dependencies = ["python-dotenv==1.2.4"]`, because the acceptance values were measured with this version.
-- Define the version number only in `pyproject.toml` (`0.1.0`). Read `__version__` with `importlib.metadata.version("env-twinread")`; do not hardcode it.
+- Define the version number only in `pyproject.toml` (`0.1.0`). Read `__version__` with `importlib.metadata.version("env-twinread")`; do not hardcode it. When the package is imported from source without being installed, `__version__` is `unknown`.
 - Files:
   - `src/env_twinread/parsers.py`: the five parsers, plus availability and version detection.
   - `src/env_twinread/compare.py`: grouping, difference kinds, line numbers, and report data structures.
@@ -80,16 +80,17 @@ Only compare parsers with `status == ok`.
 | `has_value` | a is None | has a value where others have none |
 | `quotes_kept` | `len(x) >= 2`, x starts and ends with the same `"` or `'`, and a does not start and end with the same quote | surrounding quotes kept in the value |
 | `cut_at_hash` | x is a prefix of a, and `a[len(x):].lstrip()` starts with `#` | value stops at '#' |
-| `comment_kept` | a is a prefix of x, and `x[len(a):].lstrip()` starts with `#`; or x is `a` wrapped in one pair of `"` or `'` followed by such a comment (`"a#b" # note`) | text after ' #' kept in the value |
+| `comment_kept` | a is a prefix of x, and `x[len(a):].lstrip()` starts with `#`; or x is `a` wrapped in one pair of `"` or `'` followed by such a comment (`"a#b" # note`); the text inside `"` also matches when it equals a after escapes are decoded (`"a\nb" # note`) | text after ' #' kept in the value |
 | `whitespace` | `x.strip() == a.strip()` | leading/trailing spaces differ |
+| `other` | one value is an opening `"`, `'`, or `` ` `` plus only the first line of the other, multiline value; a `$` on a later line is not a sign of expansion | different value |
 | `not_expanded` | x contains `$` and a does not | ${VAR} not expanded |
 | `expanded` | a contains `$` and x does not | ${VAR} expanded |
 | `dollar_escape` | `x.replace("$$","$") == a` or `a.replace("$$","$") == x` | '$$' read differently |
 | `backticks` | `x.strip("`") == a.strip("`")` | backticks handled differently |
-| `backslashes` | removing all `\` makes both equal | backslash escapes handled differently |
+| `backslashes` | removing all `\` makes both equal, optionally after decoding escapes such as `\n` and `\t` | backslash escapes handled differently |
 | `other` | none of the above hold | different value |
 
-6. **Line numbers**: First strip any leading BOM (`﻿`) from the file content, and strip any leading BOM from the key name as well. Count actual 1-based line numbers by `\n`; skip continuation lines inside quoted multiline values, and find the first definition line matching the key name. If a key read by a parser is not in the index, first try definition lines whose key is written `KEY:...` (compose ends the key at `:` even when `=` follows) or `'KEY'` (python-dotenv removes the quotes), each only when that parser is among those that read the key, then fall back to looking up the raw line's prefix before `=` (or the whole line if there is no `=`), including continuation lines and segments after a standalone `\r`; if not found, use `null`. Scan each file only once to build the key-to-line-number index.
+6. **Line numbers**: First strip any leading BOM (`﻿`) from the file content, and strip any leading BOM from the key name as well. Count actual 1-based line numbers by `\n`; skip continuation lines inside quoted multiline values, and find the first definition line matching the key name. `KEY: value` counts only when npm dotenv or compose is among the parsers that read the key; `KEY:value` and `KEY : value` count only when compose is, because npm dotenv needs the `:` right after the key and whitespace after it. A line with only `KEY` counts only when python-dotenv or kubectl is. If a key read by a parser is not in the index, first try definition lines whose key is written `KEY:...` (compose ends the key at `:` even when `=` follows) or `'KEY'` (python-dotenv removes the quotes), each only when that parser is among those that read the key, then fall back to looking up the raw line's prefix before `=` (or the whole line if there is no `=`), including continuation lines and segments after a standalone `\r`; if not found, use `null`. Scan each file only once to build the key-to-line-number index.
 7. **Key order**: Sort by line number, with keys without a line number placed last; when line numbers are equal (or both absent), sort by the first parser in canonical order that has the key, and then by the key's position in that parser's output.
 
 In text output, if `key.isprintable()` is false, print `repr(key)` instead. That way, a BOM that Node reads into a key name is displayed as `'﻿A'`.
