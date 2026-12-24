@@ -78,9 +78,9 @@ Only compare parsers with `status == ok`.
 | `extra` | a is undefined | key defined only here |
 | `no_value` | x is None | key has no value |
 | `has_value` | a is None | has a value where others have none |
-| `quotes_kept` | `len(x) >= 2`, x starts and ends with the same `"` or `'`, and a does not start and end with the same quote | surrounding quotes kept in the value |
+| `quotes_kept` | ignoring whitespace around x, `len(x) >= 2`, x starts and ends with the same `"` or `'`, and a does not start and end with the same quote | surrounding quotes kept in the value |
 | `cut_at_hash` | x is a prefix of a, and `a[len(x):].lstrip()` starts with `#` | value stops at '#' |
-| `comment_kept` | a is a prefix of x, and `x[len(a):].lstrip()` starts with `#`; or x is `a` wrapped in one pair of `"` or `'` followed by such a comment (`"a#b" # note`); the text inside `"` also matches when it equals a after escapes are decoded (`"a\nb" # note`) | text after ' #' kept in the value |
+| `comment_kept` | a is a prefix of x, and `x[len(a):].lstrip()` starts with `#`; or x is `a` wrapped in one pair of `"` or `'` followed by such a comment (`"a#b" # note`); the text inside `"` also matches when it equals a after escapes are decoded (`"a\nb" # note`), and the text inside `'` when it equals a after only `\\` and `\'` are decoded; whitespace before x is ignored | text after ' #' kept in the value |
 | `whitespace` | `x.strip() == a.strip()` | leading/trailing spaces differ |
 | `other` | one value is an opening `"`, `'`, or `` ` `` plus only the first line of the other, multiline value; a `$` on a later line is not a sign of expansion | different value |
 | `not_expanded` | x contains `$` and a does not | ${VAR} not expanded |
