@@ -82,7 +82,8 @@ def _line_numbers(content):
 
     def define(line, number):
         # python-dotenv reads 'KEY # note' as KEY without a value, even with '=' in the comment.
-        bare = re.match(r"[ \t]*(?:export[ \t]+)?(?:'([^']+)'|([^=#\s]+))[ \t]*#", line)
+        # The possessive '?+' keeps the prefix in 'export # note' from being taken as the key.
+        bare = re.match(r"[ \t]*(?:export[ \t]+)?+(?:'([^']+)'|([^=#\s]+))[ \t]*#", line)
         if bare:
             partial['python-dotenv'].setdefault(bare.group(1) or bare.group(2), number)
         assignment = _assignment(line)

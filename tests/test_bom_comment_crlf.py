@@ -59,6 +59,22 @@ def test_bare_key_with_comment_keeps_its_line(content, key, line):
     assert [(row['key'], row['line']) for row in rows] == [(key, line)]
 
 
+@pytest.mark.parametrize(('content', 'line'), [
+    # After the export prefix only a comment is left, so line 1 defines nothing.
+    ('export # note\nexport=x#y\n', 2),
+    ('  export\t# a=b\nexport=x#y\n', 2),
+    # Here 'export' is the key itself.
+    ('export# note\nexport=x#y\n', 1),
+    ('export export # note\nexport=x#y\n', 1),
+])
+def test_export_prefix_before_comment_is_not_a_key(content, line):
+    rows, _ = compare({
+        'python-dotenv': {'status': 'ok', 'values': {'export': 'x#y'}},
+        'node': {'status': 'ok', 'values': {'export': 'x'}},
+    }, content)
+    assert [(row['key'], row['line']) for row in rows] == [('export', line)]
+
+
 @pytest.mark.parametrize(('a', 'x'), [
     ('l1\nl2', 'l1\r\nl2'), ('l1\r\nl2', 'l1\nl2'), ('l1\n\n$HOME', 'l1\r\n\r\n$HOME'),
 ])
