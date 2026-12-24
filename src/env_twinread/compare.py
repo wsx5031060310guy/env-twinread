@@ -53,6 +53,8 @@ def classify(a, x):
         return 'comment_kept'
     if x.strip() == a.strip():
         return 'whitespace'
+    if x.replace('\r\n', '\n') == a.replace('\r\n', '\n'):
+        return 'line_endings'
     # A '$' on a line the other parser never reached says nothing about expansion.
     if _cut_at_first_line(a, x) or _cut_at_first_line(x, a):
         return 'other'
@@ -78,19 +80,30 @@ def _line_numbers(content):
     # Definitions that only some parsers read: 'KEY: value', 'KEY:value', and a bare 'KEY'.
     partial = {name: {} for name in PARSERS}
 
-    def define(assignment, number):
+    def define(line, number):
+        # python-dotenv reads 'KEY # note' as KEY without a value, even with '=' in the comment.
+        bare = re.match(r"[ \t]*(?:export[ \t]+)?(?:'([^']+)'|([^=#\s]+))[ \t]*#", line)
+        if bare:
+            partial['python-dotenv'].setdefault(bare.group(1) or bare.group(2), number)
+        assignment = _assignment(line)
+        if assignment is None:
+            return None
         key, _, readers = assignment
         if readers == PARSERS:
             numbers.setdefault(key, number)
         else:
             for name in readers:
                 partial[name].setdefault(key, number)
+        return assignment
 
     quote = None
     skipped = []
     ambiguous_quote = False
     # A CR-only file has physical lines even without any LF characters.
     separator = '\n' if '\n' in content else '\r'
+    if content.startswith('\ufeff'):
+        # Node keeps the BOM and any indentation after it in the first key.
+        numbers[re.split(r'[=\r\n]', content, maxsplit=1)[0].rstrip(' \t')] = 1
     for number, line in enumerate(content.lstrip('\ufeff').split(separator), 1):
         for segment in line.split('\r'):
             raw = segment.lstrip(' \t')
@@ -106,19 +119,16 @@ def _line_numbers(content):
                 if (closing is not None and closing[1].startswith(quote)
                         and _closes_quote(closing[1][1:], quote)):
                     for skipped_number, skipped_line in skipped:
-                        assignment = _assignment(skipped_line)
-                        if assignment is not None:
-                            define(assignment, skipped_number)
+                        define(skipped_line, skipped_number)
                 quote = None
                 skipped.clear()
             else:
                 skipped.append((number, line))
             continue
-        assignment = _assignment(line)
+        assignment = define(line, number)
         if assignment is None:
             continue
         key, value, _ = assignment
-        define(assignment, number)
         # compose ends a key at ':' even before '='; python-dotenv unquotes 'KEY'.
         alternate = re.match(r"'([^']+)'$|([^:]+):", key)
         if alternate:
@@ -131,16 +141,15 @@ def _line_numbers(content):
     # With no closing quote, other parsers may treat the following lines as keys.
     if quote is not None:
         for number, line in skipped:
-            assignment = _assignment(line)
-            if assignment is not None:
-                define(assignment, number)
+            define(line, number)
     return numbers, partial, aliases, raw_numbers
 
 
 def _find_line(index, key, parsers=PARSERS):
     """Locate a key, using only definitions and aliases of the parsers that read it."""
     numbers, partial, aliases, raw_numbers = index
-    key = key.lstrip('\ufeff')
+    if key not in numbers:
+        key = key.lstrip('\ufeff')
     lines = [partial[name][key] for name in parsers if key in partial[name]]
     if key in numbers:
         lines.append(numbers[key])

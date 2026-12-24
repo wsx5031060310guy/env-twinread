@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Report `quotes_kept` or `comment_kept` instead of `other` or `not_expanded` when a parser also keeps whitespace around the value, as in `KEY= ""` or `KEY= a # costs $5`.
 - Report `comment_kept` for single-quoted values with `\\` or `\'` followed by a comment; a literal `\n` in single quotes is not decoded.
 - Allow importing the package from a source checkout that is not installed; `__version__` is then `unknown`.
+- Report the line number of the first key when Node reads a BOM and indentation into its name, and of keys that only python-dotenv reads from `KEY # note`.
+- Report the new kind `line_endings` instead of `other` when parsers differ only in keeping CRLF inside a multiline value.
 
 ## [0.2.1] - 2026-12-12
 

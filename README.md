@@ -138,6 +138,7 @@ Group `A` is the largest group of parsers that agree. Every other group says how
 | `quotes_kept` | `A="quoted"`: kubectl keeps the quotes (so does `docker run --env-file`) |
 | `expanded` / `not_expanded` | `A=${HOME}/x`: python-dotenv and compose expand it, the others don't |
 | `whitespace` | trailing spaces: kubectl keeps them |
+| `line_endings` | a quoted value that spans lines in a CRLF file: compose keeps the CR characters |
 | `dollar_escape` | `A=a$$b`: compose reads `a$b` |
 | `backticks` | ``A=`tick` ``: Node and npm dotenv drop the backticks |
 | `backslashes` | `A="say \"hi\""`: npm dotenv keeps the backslashes |
