@@ -1,10 +1,13 @@
 """Group parser readings and explain differences."""
 
+from collections import Counter
 import re
 
 PARSERS = ('python-dotenv', 'node', 'dotenv', 'compose', 'kubectl')
 UNDEFINED = object()
 ESCAPES = {'a': '\a', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t', 'v': '\v'}
+# An unclosed '${' runs to the end of the text, which also keeps the scan linear.
+REFERENCE = re.compile(r'\$\{[^}]*(?:\}|\Z)|\$[A-Za-z_][A-Za-z0-9_]*')
 
 
 def _without_escapes(value):
@@ -20,6 +23,28 @@ def _cut_at_first_line(full, part):
     return _without_escapes(full.replace('\r\n', '\n')).startswith(_without_escapes(part[1:]) + '\n')
 
 
+def _expands_to(text, value):
+    """Whether value is text with at least one variable reference replaced."""
+    text, value = _without_escapes(text), _without_escapes(value)
+    remaining = Counter(REFERENCE.findall(value))
+    if not Counter(REFERENCE.findall(text)) - remaining:
+        return False
+    # A reference that text does not contain cannot be left over from it.
+    if any(reference not in text for reference in remaining):
+        return False
+    first, *middle, last = REFERENCE.split(text)
+    end = len(value) - len(last)
+    if len(first) > end or not (value.startswith(first) and value.endswith(last)):
+        return False
+    position = len(first)
+    for literal in middle:
+        position = value.find(literal, position, end)
+        if position < 0:
+            return False
+        position += len(literal)
+    return True
+
+
 def classify(a, x):
     if a is x or a == x:
         return None
@@ -31,6 +56,11 @@ def classify(a, x):
         return 'no_value'
     if a is None:
         return 'has_value'
+    # Check first: the expanded text can still contain '$' or happen to be quoted.
+    if _expands_to(x, a):
+        return 'not_expanded'
+    if _expands_to(a, x):
+        return 'expanded'
     # kubectl also keeps whitespace around the value; look past it for quotes and comments.
     trimmed = x.strip()
     if (len(trimmed) >= 2 and trimmed[0] == trimmed[-1] and trimmed[0] in "\"'"

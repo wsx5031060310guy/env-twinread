@@ -78,6 +78,7 @@ Only compare parsers with `status == ok`.
 | `extra` | a is undefined | key defined only here |
 | `no_value` | x is None | key has no value |
 | `has_value` | a is None | has a value where others have none |
+| `not_expanded` / `expanded` | the value with references (x / a) becomes the other value when its `$NAME` and `${...}` references are replaced by any text, and at least one of them is gone; backslash escapes are decoded on both sides first, and the other value may only contain references that appear in the first | ${VAR} not expanded / ${VAR} expanded |
 | `quotes_kept` | ignoring whitespace around x, `len(x) >= 2`, x starts and ends with the same `"` or `'`, and a does not start and end with the same quote | surrounding quotes kept in the value |
 | `cut_at_hash` | x is a prefix of a, and `a[len(x):].lstrip()` starts with `#` | value stops at '#' |
 | `comment_kept` | a is a prefix of x, and `x[len(a):].lstrip()` starts with `#`; or x is `a` wrapped in one pair of `"` or `'` followed by such a comment (`"a#b" # note`); the text inside `"` also matches when it equals a after escapes are decoded (`"a\nb" # note`), and the text inside `'` when it equals a after only `\\` and `\'` are decoded; whitespace before x is ignored | text after ' #' kept in the value |
