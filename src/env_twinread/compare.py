@@ -1,10 +1,14 @@
 """Group parser readings and explain differences."""
 
+from bisect import bisect_left
+from collections import Counter
 import re
 
 PARSERS = ('python-dotenv', 'node', 'dotenv', 'compose', 'kubectl')
 UNDEFINED = object()
 ESCAPES = {'a': '\a', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t', 'v': '\v'}
+NAME_REFERENCE = re.compile(r'(\$[A-Za-z_][A-Za-z0-9_]*)')
+REFERENCE = re.compile(r'(\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*)')
 
 
 def _without_escapes(value):
@@ -20,6 +24,57 @@ def _cut_at_first_line(full, part):
     return _without_escapes(full.replace('\r\n', '\n')).startswith(_without_escapes(part[1:]) + '\n')
 
 
+def _split_references(text):
+    """Return the literal parts of text and the references between them."""
+    # An unclosed '${' is literal. Looking for '${...}' only up to the last '}'
+    # means every '${' there is closed, so the scan stays linear.
+    end = text.rfind('}') + 1
+    parts = REFERENCE.split(text[:end])
+    tail = NAME_REFERENCE.split(text[end:])
+    parts[-1] += tail[0]
+    parts += tail[1:]
+    return parts[::2], parts[1::2]
+
+
+def _contains_all(text, references):
+    """Whether every reference is a substring of text, without a full scan for each."""
+    # '$NAME' can only start a longer name; '${...}' can only end at a '}'.
+    names = sorted(NAME_REFERENCE.findall(text))
+    braces = sorted(part[::-1] for part in text.split('}')[:-1])
+    for reference in references:
+        if reference.endswith('}'):
+            candidates, prefix = braces, reference[-2::-1]
+        else:
+            candidates, prefix = names, reference
+        index = bisect_left(candidates, prefix)
+        if index == len(candidates) or not candidates[index].startswith(prefix):
+            return False
+    return True
+
+
+def _expands_to(text, value):
+    """Whether value is text with at least one variable reference replaced."""
+    text, value = _without_escapes(text), _without_escapes(value)
+    literals, references = _split_references(text)
+    remaining = Counter(_split_references(value)[1])
+    if not Counter(references) - remaining:
+        return False
+    # A reference that text does not contain cannot be left over from it.
+    if not _contains_all(text, remaining):
+        return False
+    first, *middle, last = literals
+    end = len(value) - len(last)
+    if len(first) > end or not (value.startswith(first) and value.endswith(last)):
+        return False
+    position = len(first)
+    for literal in middle:
+        position = value.find(literal, position, end)
+        if position < 0:
+            return False
+        position += len(literal)
+    return True
+
+
 def classify(a, x):
     if a is x or a == x:
         return None
@@ -31,6 +86,11 @@ def classify(a, x):
         return 'no_value'
     if a is None:
         return 'has_value'
+    # Check first: the expanded text can still contain '$' or happen to be quoted.
+    if _expands_to(x, a):
+        return 'not_expanded'
+    if _expands_to(a, x):
+        return 'expanded'
     # kubectl also keeps whitespace around the value; look past it for quotes and comments.
     trimmed = x.strip()
     if (len(trimmed) >= 2 and trimmed[0] == trimmed[-1] and trimmed[0] in "\"'"
