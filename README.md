@@ -101,16 +101,18 @@ Python 3.11+. python-dotenv is installed with it. Run the `env-twinread` command
 ## Usage
 
 ```
-env-twinread PATH [--json] [--show-values] [--libs python-dotenv,node,dotenv,compose,kubectl] [--install-js]
+env-twinread PATH [--json] [--show-values] [--libs LIST | --parsers LIST] [--install-js]
 env-twinread --install-js
 env-twinread --version
+env-twinread --help
 ```
 
-- `--libs`: compare only the parsers your project uses. `--parsers` remains an alias.
+- `--libs LIST`: compare only the parsers your project uses. `LIST` is one or more of `python-dotenv,node,dotenv,compose,kubectl`, in lowercase and separated by commas without spaces. The default is all five. The report always uses this order. `--parsers LIST` is an alias; if both are given, the last one wins.
 - `--json`: machine-readable report, with the same no-values rule.
 - `--show-values`: also print the values and the parsers' raw error messages. Use it locally; don't paste the output anywhere.
 - `--install-js`: install the pinned npm `dotenv` parser into `$XDG_CACHE_HOME/env-twinread/node` (or `~/.cache/env-twinread/node`). With `PATH`, compare after installation. The file's nearby `node_modules` and the current project's `node_modules` take precedence over the cache. Installation output goes to stderr; installation failures return exit code 3.
 - `--version`: print `env-twinread` and its installed version.
+- `-h`, `--help`: print the options and exit codes.
 
 Unknown options print usage; invalid parser names print the value and the known names without usage. Missing files and directories report the path and cause.
 
@@ -119,17 +121,17 @@ In `--json` output, `parsers` remains the named object. The added `libraries` ar
 | Exit code | Meaning |
 |---:|---|
 | 0 | At least two parsers ran and read every key the same way |
-| 1 | Some keys differ, or a parser could not read the file at all |
-| 2 | Fewer than two parsers could run, so nothing was compared |
+| 1 | At least two parsers read the file, and some keys differ or another parser could not read the file at all |
+| 2 | Fewer than two parsers could read the file (the others were skipped or failed), so nothing was compared |
 | 3 | File not found, unreadable, bad arguments, missing required Python dependency, or `--install-js` failure |
 
-If a parser appears under `failed`, the exit code is 1 even when the other parsers agree and the summary says `All N keys read the same.` Select only the parsers your project uses with `--parsers`. On malformed input, python-dotenv can also write a diagnostic to stderr, including in `--json` mode.
+If a parser appears under `failed` and at least two others read the file, the exit code is 1 even when those agree and the summary says `All N keys read the same.` If fewer than two read it, the exit code is 2. Select only the parsers your project uses with `--parsers`. On malformed input, python-dotenv can also write a diagnostic to stderr, including in `--json` mode.
 
 Results can depend on your shell environment: for a line without `=`, compose and kubectl may read a variable of the same name from the environment; `${HOME}` and similar references expand according to the machine running the command.
 
 ## What the differences mean
 
-Group `A` is the largest group of parsers that agree. Every other group says how it differs from `A`:
+Group `A` is the largest group of parsers that agree. Every other group says how it differs from `A`. The text report prints a description such as `value stops at '#'`; `--json` gives the `kind` below and the same description as `kind_text`:
 
 | kind | Example |
 |---|---|
@@ -146,7 +148,7 @@ Group `A` is the largest group of parsers that agree. Every other group says how
 | `no_value` / `has_value` | python-dotenv reads `KEY` (no `=`) as "no value" |
 | `other` | anything else, e.g. Node reads `say \` from the `GREETING` line above |
 
-kubectl rejects the whole file when it contains `export`, a duplicate key, `KEY = value` with spaces, or a quoted value spanning lines. That shows up under `failed`. Invalid key names include the line number; duplicate keys are reported by key name without a line number (for example, `duplicate key A`).
+kubectl rejects the whole file when it contains `export`, a duplicate key, `KEY = value` with spaces, or a quoted value spanning lines. That shows up under `failed`. Invalid key names include the line number when it can be found; duplicate keys are reported by key name without a line number (for example, `duplicate key A`).
 
 No single spelling satisfies all five parsers. Quoting `PASS="abc#123"` fixes Node and npm dotenv, but then kubectl keeps the quotes. Decide which parsers your project actually uses, pass them with `--parsers`, and fix the file until they agree.
 

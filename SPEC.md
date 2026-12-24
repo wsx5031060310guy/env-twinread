@@ -9,7 +9,7 @@ Users: teams sharing the same `.env` file across a Python backend, a Node fronte
 ## Scope
 
 **In scope:**
-- Command `env-twinread FILE`, with options `--json`, `--show-values`, and `--parsers LIST`.
+- Command `env-twinread PATH`, with options `--json`, `--show-values`, `--libs LIST` (alias `--parsers LIST`), `--install-js`, `--version`, and `-h`/`--help`. `PATH` may be omitted with `--install-js`.
 - Five parsers, with fixed names and fixed order (referred to below as the "canonical order"): `python-dotenv`, `node`, `dotenv`, `compose`, `kubectl`.
 - Output must include the version of each parser used in the run, because parser version changes can change the results.
 
@@ -23,7 +23,7 @@ Users: teams sharing the same `.env` file across a Python backend, a Node fronte
 - PyPI name `env-twinread`; import name `env_twinread`; command `env-twinread` (`[project.scripts] env-twinread = "env_twinread.cli:main"`).
 - `src/` layout. The only runtime dependency is `python-dotenv>=1.0`; everything else uses only the standard library. Python `>=3.11`.
 - Managed with uv: `uv run pytest` must work out of the box. Put pytest in `[dependency-groups] dev`. Commit `uv.lock`; set `[tool.uv] constraint-dependencies = ["python-dotenv==1.2.4"]`, because the acceptance values were measured with this version.
-- Define the version number only in `pyproject.toml` (`0.1.0`). Read `__version__` with `importlib.metadata.version("env-twinread")`; do not hardcode it. When the package is imported from source without being installed, `__version__` is `unknown`.
+- Define the version number only in `pyproject.toml`. Read `__version__` with `importlib.metadata.version("env-twinread")`; do not hardcode it. When the package is imported from source without being installed, `__version__` is `unknown`.
 - Files:
   - `src/env_twinread/parsers.py`: the five parsers, plus availability and version detection.
   - `src/env_twinread/compare.py`: grouping, difference kinds, line numbers, and report data structures.
@@ -48,11 +48,11 @@ Common rules:
 |---|---|---|---|
 | `python-dotenv` | `dotenv.dotenv_values(path)`, with default arguments. Values may be `None` (key only, no `=`). | `importlib.metadata.version("python-dotenv")` | Never |
 | `node` | `node -e <script> <path>`: the script reads the file with `require("util").parseEnv(fs.readFileSync(p, "utf8"))` and outputs JSON. Node's `--env-file` uses the same parser. | `process.version` | `node` not found; or `util.parseEnv` does not exist (Node < 20.12), with reason `node <version> has no util.parseEnv` |
-| `dotenv` | npm's dotenv, resolved from the project's own `node_modules`: `require.resolve("dotenv", {paths: [<file directory>, process.cwd()]})`, then call `parse(fs.readFileSync(p))`. | `version` in the resolved `dotenv/package.json` | `node` not found; or dotenv cannot be resolved, with reason `dotenv not installed near the file` |
+| `dotenv` | npm's dotenv, resolved from the project's own `node_modules`: `require.resolve("dotenv", {paths: [<file directory>, process.cwd(), <user cache>]})`, then call `parse(fs.readFileSync(p))`. The user cache is `$XDG_CACHE_HOME/env-twinread/node` (or `~/.cache/env-twinread/node`), filled by `--install-js`. | `version` in the resolved `dotenv/package.json` | `node` not found; or dotenv cannot be resolved, with reason `not installed (run env-twinread --install-js, or run from a project that has it)` |
 | `compose` | Write a `compose.yaml` in a temporary directory: `services: {s: {image: scratch, env_file: <absolute path>}}`, run `docker compose -f <yaml> --project-directory <temp dir> config --format json`, and read `services.s.environment`. **Replace every `$$` in the output back to `$`**: compose escapes literal `$` as `$$`. Verified with a real container: `A=a$$b` is `a$b` inside the container. Does not require a Docker daemon. | `docker compose version --short` | `docker` not found, or `docker compose version` fails |
 | `kubectl` | `kubectl create configmap x --from-env-file=<path> --dry-run=client -o json`, and read `data` (treat as `{}` if absent). Does not require a cluster. | `clientVersion.gitVersion` from `kubectl version --client -o json` | `kubectl` not found |
 
-`--parsers` takes a comma-separated list of names and runs only the specified parsers. Output is ordered in canonical order, not the order specified by the user. Any name not in these five exits with code 3.
+`--libs` (alias `--parsers`) takes a comma-separated list of names (exact spelling, no spaces) and runs only the specified parsers. Output is ordered in canonical order, not the order specified by the user. Any name not in these five exits with code 3.
 
 ### Error Message Redaction
 
@@ -104,14 +104,14 @@ In text output, if `key.isprintable()` is false, print `repr(key)` instead. That
 | 0 | At least 2 parsers are ok, all keys match, and no parser returned an error |
 | 1 | At least one key differs, or at least one parser returned an error (failing to read the file is itself a difference), and at least 2 parsers are ok |
 | 2 | Fewer than 2 parsers are ok; comparison is not possible |
-| 3 | File does not exist, is not a file, cannot be read, or invalid arguments (argparse errors must also exit with 3, not 2) |
+| 3 | File does not exist, is a directory, cannot be read, or invalid arguments (argparse errors must also exit with 3, not 2); python-dotenv is not installed; or `--install-js` failed |
 
 ## Output
 
 ### Text (default)
 
 ```
-env-twinread 0.1.0  tests/fixtures/hash.env
+env-twinread 0.2.1  tests/fixtures/hash.env
 read by: python-dotenv 1.2.4, node v24.23.0, dotenv 18.0.10, compose 5.8.1, kubectl v1.36.1
 skipped: none
 failed: none
@@ -124,23 +124,34 @@ PASS  (line 1)  2 different readings
 ```
 
 - When non-empty, `skipped:` and `failed:` list items as `name (reason)` and `name (error)`, separated by commas.
-- List only keys that differ. When all keys match, the final line is `All N keys read the same.`
+- List only keys that differ. When all keys match, the final line is `All N keys read the same.` With fewer than 2 ok parsers, it is `Fewer than 2 parsers could read the file; nothing was compared.`
 - With `--show-values`, append `  = <value>` to the end of each group's line: format strings with `repr()`, write `(no value)` for None, and write `(not defined)` for undefined.
 
 ### JSON (`--json`)
 
+The report is printed on one line; it is wrapped here for reading. Example for a file `app.env` containing `export PASS=abc#123`, with npm dotenv not installed:
+
 ```json
 {
-  "tool": "env-twinread", "version": "0.1.0", "file": "<path provided by user>",
+  "tool": "env-twinread", "version": "0.2.1", "file": "app.env",
   "parsers": {
     "python-dotenv": {"status": "ok", "version": "1.2.4", "keys": 1},
-    "kubectl": {"status": "error", "version": "v1.36.1", "error": "invalid key name at line 1"},
-    "dotenv": {"status": "skipped", "reason": "dotenv not installed near the file"}
+    "node": {"status": "ok", "version": "v24.23.0", "keys": 1},
+    "dotenv": {"status": "skipped", "reason": "not installed (run env-twinread --install-js, or run from a project that has it)"},
+    "compose": {"status": "ok", "version": "5.8.1", "keys": 1},
+    "kubectl": {"status": "error", "version": "v1.36.1", "error": "invalid key name at line 1"}
   },
+  "libraries": [
+    {"name": "python-dotenv", "status": "ok", "version": "1.2.4", "reason": null, "keys": 1},
+    {"name": "node", "status": "ok", "version": "v24.23.0", "reason": null, "keys": 1},
+    {"name": "dotenv", "status": "skipped", "version": null, "reason": "not installed (run env-twinread --install-js, or run from a project that has it)"},
+    {"name": "compose", "status": "ok", "version": "5.8.1", "reason": null, "keys": 1},
+    {"name": "kubectl", "status": "error", "version": "v1.36.1", "reason": null, "error": "invalid key name at line 1"}
+  ],
   "keys": [
     {"key": "PASS", "line": 1, "groups": [
-      {"label": "A", "parsers": ["python-dotenv", "compose", "kubectl"], "kind": null},
-      {"label": "B", "parsers": ["node", "dotenv"], "kind": "cut_at_hash"}
+      {"label": "A", "parsers": ["python-dotenv", "compose"], "kind": null, "libraries": ["python-dotenv", "compose"], "kind_text": null},
+      {"label": "B", "parsers": ["node"], "kind": "cut_at_hash", "libraries": ["node"], "kind_text": "value stops at '#'"}
     ]}
   ],
   "summary": {"keys": 1, "differ": 1, "exit_code": 1}
