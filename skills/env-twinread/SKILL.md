@@ -50,6 +50,7 @@ The same `.env` line can give each tool a different value, and none of them rais
    | `quotes_kept` | Quotes became part of the value (kubectl, `docker run`) | Remove the quotes if the value has no spaces, `#` or `$`; otherwise give kubectl / docker run a separate unquoted file |
    | `expanded` / `not_expanded` | Only some parsers expand `${VAR}` | Write the final value, or expand it in code |
    | `whitespace` | Trailing spaces were kept | Delete them |
+   | `line_endings` | CR characters were kept inside a multiline value | Save the file with LF line endings |
    | `backslashes`, `backticks`, `dollar_escape` | Escape rules differ | Avoid `\"`, backticks and `$$` in shared files |
    | `absent` / `extra` | Some parsers skip the line or key | Use plain `KEY=value` lines; no `export`, `:` or duplicate keys if kubectl reads the file |
 

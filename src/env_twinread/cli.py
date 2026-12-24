@@ -21,6 +21,7 @@ DESCRIPTIONS = {
     'cut_at_hash': "value stops at '#'",
     'comment_kept': "text after ' #' kept in the value",
     'whitespace': 'leading/trailing spaces differ',
+    'line_endings': 'CRLF and LF line endings differ',
     'not_expanded': '${VAR} not expanded',
     'expanded': '${VAR} expanded',
     'dollar_escape': "'$$' read differently",

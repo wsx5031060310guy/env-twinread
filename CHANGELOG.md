@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Report `comment_kept` for single-quoted values with `\\` or `\'` followed by a comment; a literal `\n` in single quotes is not decoded.
 - Report `expanded` or `not_expanded` instead of `other`, `quotes_kept` or another kind when the expanded value still contains `$` or is itself quoted, as in `A="\$X ${UNSET}"`, `A="${UNSET}'x'"`, and self or circular references next to an escaped `\$X`.
 - Allow importing the package from a source checkout that is not installed; `__version__` is then `unknown`.
+- Report the line number of the first key when Node reads a BOM and indentation into its name, and of keys that only python-dotenv reads from `KEY # note`.
+- Report the new kind `line_endings` instead of `other` when parsers differ only in keeping CRLF inside a multiline value.
 
 ## [0.2.1] - 2026-12-12
 
