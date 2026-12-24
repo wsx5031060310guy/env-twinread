@@ -46,6 +46,12 @@ def test_expansion_is_reported_when_a_dollar_or_quote_remains(text, expanded):
     ('${X}', '${X} # $Y', 'comment_kept'),
     ('${X}#$Y', '${X}', 'cut_at_hash'),
     ('${X}', '${X} ', 'whitespace'),
+    # An unclosed '${' is plain text, not a reference.
+    ('${X', '${X # comment', 'comment_kept'),
+    ('${X # comment', '${X', 'cut_at_hash'),
+    ('${X', '${X ', 'whitespace'),
+    ('${X', '"${X"', 'quotes_kept'),
+    ('$A ${X', '$A ${X # comment', 'comment_kept'),
     # The surrounding text does not match, so expansion does not explain it.
     ('a${U}\\$X', 'b\\$X', 'other'),
     ('a ${U} b ${U} c $5', 'a c $5', 'other'),
@@ -64,6 +70,16 @@ def test_long_values_are_classified_quickly(text):
     started = time.monotonic()
     classify(text, 'x$5')
     classify('x$5', text)
+    assert time.monotonic() - started < 5
+
+
+@pytest.mark.parametrize('reference', ['${X%05d}', '$X%05d', '${X%05d:-${Y}}'],
+                         ids=['braces', 'plain', 'nested'])
+def test_many_distinct_references_are_classified_quickly(reference):
+    value = ' '.join(reference % number for number in range(50_000))
+    started = time.monotonic()
+    assert classify(value + '${UNSET}', value) == 'expanded'
+    assert classify(value, value + '${UNSET}') == 'not_expanded'
     assert time.monotonic() - started < 5
 
 
