@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - For a duplicate key, do not report the line of an earlier `KEY: value` or bare `KEY` that none of the compared parsers reads.
 - Report `backslashes` or `comment_kept` instead of `other` when parsers differ only in decoding escapes such as `\n`, as in `A="a\nb" # note`.
 - Stop reporting `expanded` or `not_expanded` when a parser reads only the first line of a multiline quoted value and a later line contains `$`.
+- Report `quotes_kept` or `comment_kept` instead of `other` or `not_expanded` when a parser also keeps whitespace around the value, as in `KEY= ""` or `KEY= a # costs $5`.
+- Report `comment_kept` for single-quoted values with `\\` or `\'` followed by a comment; a literal `\n` in single quotes is not decoded.
 - Allow importing the package from a source checkout that is not installed; `__version__` is then `unknown`.
 
 ## [0.2.1] - 2026-12-12

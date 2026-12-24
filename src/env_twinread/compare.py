@@ -31,19 +31,25 @@ def classify(a, x):
         return 'no_value'
     if a is None:
         return 'has_value'
-    if (len(x) >= 2 and x[0] == x[-1] and x[0] in "\"'"
+    # kubectl also keeps whitespace around the value; look past it for quotes and comments.
+    trimmed = x.strip()
+    if (len(trimmed) >= 2 and trimmed[0] == trimmed[-1] and trimmed[0] in "\"'"
             and not (len(a) >= 2 and a[0] == a[-1] and a[0] in "\"'")):
         return 'quotes_kept'
     if a.startswith(x) and a[len(x):].lstrip().startswith('#'):
         return 'cut_at_hash'
-    if x.startswith(a) and x[len(a):].lstrip().startswith('#'):
+    if any(text.startswith(a) and text[len(a):].lstrip().startswith('#') for text in (x, trimmed)):
         return 'comment_kept'
     # The other parser kept both the quotes and the comment after them.
-    if any(x.startswith(quote + a + quote) and x[len(a) + 2:].lstrip().startswith('#')
+    if any(trimmed.startswith(quote + a + quote) and trimmed[len(a) + 2:].lstrip().startswith('#')
            for quote in "\"'"):
         return 'comment_kept'
-    quoted = re.match(r'"((?:\\.|[^"\\])*)"\s*#', x, re.DOTALL)
+    quoted = re.match(r'"((?:\\.|[^"\\])*)"\s*#', trimmed, re.DOTALL)
     if quoted and _without_escapes(quoted.group(1)) == _without_escapes(a):
+        return 'comment_kept'
+    # Inside single quotes only \\ and \' are escapes; '\n' stays two characters.
+    quoted = re.match(r"'((?:\\.|[^'\\])*)'\s*#", trimmed, re.DOTALL)
+    if quoted and re.sub(r"\\([\\'])", r'\1', quoted.group(1)) == a:
         return 'comment_kept'
     if x.strip() == a.strip():
         return 'whitespace'
