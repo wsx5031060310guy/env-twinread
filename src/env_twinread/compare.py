@@ -132,20 +132,31 @@ def classify(a, x):
     return 'other'
 
 
-def _line_numbers(content):
-    """Index assignments, parser-specific key aliases, and raw lines in one scan."""
-    numbers = {}
-    raw_numbers = {}
-    aliases = {'python-dotenv': {}, 'compose': {}}
-    # Definitions that only some parsers read: 'KEY: value', 'KEY:value', and a bare 'KEY'.
-    partial = {name: {} for name in PARSERS}
+def _new_index():
+    """Lines of definitions all parsers read, those only some read, and key aliases."""
+    # Only some parsers read 'KEY: value', 'KEY:value', and a bare 'KEY'.
+    return {}, {name: {} for name in PARSERS}, {'python-dotenv': {}, 'dotenv': {}, 'compose': {}}
 
-    def define(line, number):
+
+def _line_numbers(content):
+    """Index assignments, lines inside quoted values, and raw lines in one scan."""
+    outside = _new_index()
+    inside = _new_index()
+    raw_numbers = {}
+
+    def define(line, number, index=outside):
+        numbers, partial, aliases = index
         # python-dotenv reads 'KEY # note' as KEY without a value, even with '=' in the comment.
         # The possessive '?+' keeps the prefix in 'export # note' from being taken as the key.
         bare = re.match(r"[ \t]*(?:export[ \t]+)?+(?:'([^']+)'|([^=#\s]+))[ \t]*#", line)
         if bare:
             partial['python-dotenv'].setdefault(bare.group(1) or bare.group(2), number)
+        # npm dotenv skips a BOM before a key as whitespace, on any line.
+        after_bom = line.lstrip(' \t\ufeff')
+        if after_bom != line.lstrip(' \t'):
+            npm = _assignment(after_bom)
+            if npm is not None and 'dotenv' in npm[2]:
+                aliases['dotenv'].setdefault(npm[0], number)
         assignment = _assignment(line)
         if assignment is None:
             return None
@@ -155,6 +166,11 @@ def _line_numbers(content):
         else:
             for name in readers:
                 partial[name].setdefault(key, number)
+        # compose ends a key at ':' even before '='; python-dotenv unquotes 'KEY'.
+        alternate = re.match(r"'([^']+)'$|([^:]+):", key)
+        if alternate:
+            parser = 'python-dotenv' if alternate.group(1) else 'compose'
+            aliases[parser].setdefault(alternate.group(1) or alternate.group(2), number)
         return assignment
 
     quote = None
@@ -164,7 +180,7 @@ def _line_numbers(content):
     separator = '\n' if '\n' in content else '\r'
     if content.startswith('\ufeff'):
         # Node keeps the BOM and any indentation after it in the first key.
-        numbers[re.split(r'[=\r\n]', content, maxsplit=1)[0].rstrip(' \t')] = 1
+        outside[0][re.split(r'[=\r\n]', content, maxsplit=1)[0].rstrip(' \t')] = 1
     for number, line in enumerate(content.lstrip('\ufeff').split(separator), 1):
         for segment in line.split('\r'):
             raw = segment.lstrip(' \t')
@@ -174,6 +190,8 @@ def _line_numbers(content):
                     raw_numbers.setdefault(key, number)
         line = line.removesuffix('\r')
         if quote is not None:
+            # A parser that sees an unclosed quote on an earlier line may read this one.
+            define(line, number, inside)
             if _closes_quote(line, quote):
                 # A separate quoted assignment may end a parser's earlier value.
                 closing = _assignment(line) if ambiguous_quote else None
@@ -189,12 +207,7 @@ def _line_numbers(content):
         assignment = define(line, number)
         if assignment is None:
             continue
-        key, value, _ = assignment
-        # compose ends a key at ':' even before '='; python-dotenv unquotes 'KEY'.
-        alternate = re.match(r"'([^']+)'$|([^:]+):", key)
-        if alternate:
-            parser = 'python-dotenv' if alternate.group(1) else 'compose'
-            aliases[parser].setdefault(alternate.group(1) or alternate.group(2), number)
+        value = assignment[1]
         if value and value[0] in "\"'`" and not _closes_quote(value[1:], value[0]):
             quote = value[0]
             skipped = []
@@ -203,21 +216,24 @@ def _line_numbers(content):
     if quote is not None:
         for number, line in skipped:
             define(line, number)
-    return numbers, partial, aliases, raw_numbers
+    return outside, inside, raw_numbers
 
 
 def _find_line(index, key, parsers=PARSERS):
     """Locate a key, using only definitions and aliases of the parsers that read it."""
-    numbers, partial, aliases, raw_numbers = index
-    if key not in numbers:
-        key = key.lstrip('\ufeff')
-    lines = [partial[name][key] for name in parsers if key in partial[name]]
-    if key in numbers:
-        lines.append(numbers[key])
-    if lines:
-        return min(lines)
-    lines = [aliases[name][key] for name in parsers if key in aliases.get(name, {})]
-    return min(lines) if lines else raw_numbers.get(key)
+    *scopes, raw_numbers = index
+    for name in dict.fromkeys((key, key.lstrip('\ufeff'))):
+        for numbers, partial, aliases in scopes:
+            lines = [partial[parser][name] for parser in parsers if name in partial[parser]]
+            if name in numbers:
+                lines.append(numbers[name])
+            if not lines:
+                lines = [aliases[parser][name] for parser in parsers if name in aliases.get(parser, {})]
+            if lines:
+                return min(lines)
+        if name in raw_numbers:
+            return raw_numbers[name]
+    return None
 
 
 def _assignment(line):

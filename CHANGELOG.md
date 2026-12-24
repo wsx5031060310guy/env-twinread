@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Allow importing the package from a source checkout that is not installed; `__version__` is then `unknown`.
 - Report the line number of the first key when Node reads a BOM and indentation into its name, and of keys that only python-dotenv reads from `KEY # note`.
 - Report the new kind `line_endings` instead of `other` when parsers differ only in keeping CRLF inside a multiline value.
+- Report the line number of a key with a BOM in front of it on a later line, as left by joining two files: npm dotenv drops the BOM, and python-dotenv keeps it in a bare `KEY`.
+- Report the line number of keys such as `B: "x"` or `'B'=x` that follow a value with an unclosed quote, including names that start with a digit or contain a hyphen (`1B`, `A-B`).
 
 ## [0.2.1] - 2026-12-12
 
