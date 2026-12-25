@@ -105,6 +105,28 @@ def test_bad_want_exits_three(tmp_path, args, message):
     assert result.stdout == ''
 
 
+@posix_only
+@pytest.mark.parametrize('args', [(), ('--json',)])
+def test_want_with_a_failing_parser_does_not_repeat_its_error(tmp_path, args):
+    # kubectl reads each line of a multi-line value as a key, so its error can name one.
+    directory = tmp_path / 'bin'
+    directory.mkdir()
+    program = directory / 'kubectl'
+    program.write_text('''#!/bin/sh
+if [ "$1" = version ]; then echo '{"clientVersion": {"gitVersion": "v1.34.0"}}'; exit 0; fi
+echo 'error: cannot add key "Wq7Kd2Rm", another key by that name already exists in Data' >&2
+exit 1
+''')
+    program.chmod(0o755)
+    path = write(tmp_path, 'M="Pz5vLn\nWq7Kd2Rm\nWq7Kd2Rm\nHj8sTc"\n')
+    result = run(path, '--libs', 'python-dotenv,kubectl', '--suggest', '--want', 'kubectl', *args,
+                 PATH=f"{directory}:{os.environ['PATH']}")
+    assert result.returncode == 3
+    assert '--want kubectl did not read the file: it reported an error' in result.stderr
+    assert result.stdout == ''
+    assert_hidden(result.stderr, 'Wq7Kd2Rm')
+
+
 # Quoted and unquoted sources with every character that the parsers treat differently.
 AWKWARD = {
     'hash': 'Wq7#Kd2',

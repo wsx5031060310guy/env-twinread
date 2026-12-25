@@ -164,7 +164,9 @@ def main(argv=None):
     readings = {name: parse(name, absolute) for name in names}
     if args.want is not None and readings[args.want]['status'] != 'ok':
         result = readings[args.want]
-        args_parser.fail(f"--want {args.want} did not read the file: {result.get('reason') or result['error']}")
+        # Not result['error']: a "duplicate key" kubectl names can be a line of a multi-line value.
+        reason = result['reason'] if result['status'] == 'skipped' else 'it reported an error'
+        args_parser.fail(f'--want {args.want} did not read the file: {reason}')
     rows, total = compare(readings, content)
     ok_count = sum(result['status'] == 'ok' for result in readings.values())
     exit_code = (2 if ok_count < 2 else
