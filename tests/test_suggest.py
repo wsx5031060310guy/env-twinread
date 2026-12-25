@@ -299,6 +299,32 @@ def test_a_failing_parser_leaks_nothing_and_leaves_nothing(tmp_path, args):
     assert list(temporary.iterdir()) == []
 
 
+REJECTED = '{ echo "Command \'parse\' returned non-zero exit status 1" >&2; exit 1; }'
+
+
+@posix_only
+@pytest.mark.parametrize(('rejected', 'status'), [("^PASS='", 'verified'), ('^PASS=', 'no_spelling')])
+def test_a_rejected_spelling_is_not_taken_for_a_broken_parser(tmp_path, rejected, status):
+    # The parser exits with an error that reads like one from Python's subprocess module.
+    path, temporary, env = fake_node(tmp_path, f'''
+    ! grep "{rejected}" "$3" >/dev/null || {REJECTED}
+    if grep '^A=1' "$3" >/dev/null; then echo '{{"version": "v24.0.0", "values": {{"A": "1"}}}}'
+    elif grep '^PASS="' "$3" >/dev/null; then echo '{{"version": "v24.0.0", "values": {{"PASS": "Wq7#Kd2Rm"}}}}'
+    else echo '{{"version": "v24.0.0", "values": {{"PASS": "Wq7"}}}}'
+    fi''')
+    report = suggestions(path, *PY_NODE, '--want', 'python-dotenv', **env)
+    assert report['status'] == 'ok', report.get('reason')
+    entry = report['keys'][0]
+    assert entry['status'] == status
+    if status == 'verified':
+        assert (entry['spelling'], entry['parsers']) == ('double_quotes', ['python-dotenv', 'node'])
+    else:
+        assert entry['best']['parsers'] == ['python-dotenv']
+        text = run(path, *PY_NODE, '--suggest', '--want', 'python-dotenv', **env).stdout
+        assert 'no spelling works for all of: python-dotenv, node' in text
+    assert list(temporary.iterdir()) == []
+
+
 @posix_only
 @pytest.mark.parametrize('stop', [signal.SIGINT, signal.SIGTERM])
 def test_an_interrupt_removes_the_private_temporary_file(tmp_path, stop):

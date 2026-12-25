@@ -30,6 +30,9 @@ ENVIRONMENT_NOTE = ('not guaranteed: the value depends on environment variables 
 # These comment lines end a quote that a bad spelling left open, so that it
 # cannot swallow the next key in the same temporary file.
 FENCE = ('#"', "#'", '#`')
+# How parse() reports a timeout: Python's message, which starts with the command it
+# ran. Anything else, whatever its wording, is the parser's own error.
+TIMED_OUT = re.compile(r"Command '\['(?:node|docker|kubectl)', ")
 KUBECTL_KEY = re.compile(r'(?!\.\.|\.$)[-._a-zA-Z][-._a-zA-Z0-9]*')
 CLOSING = {'"': re.compile(r'(?:\\.|[^"\\])*"(.*)'), "'": re.compile(r"[^']*'(.*)"),
            '`': re.compile(r'[^`]*`(.*)')}
@@ -118,7 +121,7 @@ class _Reader:
         finally:
             logger.disabled = disabled
             path.unlink()
-        if result['status'] == 'error' and not result['raw_error'].startswith("Command '"):
+        if result['status'] == 'error' and not TIMED_OUT.match(result['raw_error']):
             return None
         if result['status'] != 'ok':  # a timeout, or the parser is gone
             raise _Stopped(f'{name} stopped responding while the spellings were checked')
