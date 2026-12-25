@@ -75,6 +75,24 @@ def _expands_to(text, value):
     return True
 
 
+def _is_quoted(value):
+    return len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'"
+
+
+def _quotes_kept(a, x):
+    """Whether x still has the surrounding quotes that a does not have."""
+    if not _is_quoted(x):
+        return False
+    if not _is_quoted(a):
+        # '\"x\"' and '"x"' differ in the backslashes; the quotes are in both.
+        return _without_escapes(a) != _without_escapes(x)
+    # The value itself is quoted, as in "'x'" or "\"x\"", and x has one more pair.
+    inner = x[1:-1]
+    if x[0] == '"':
+        return inner == a or _without_escapes(inner) == _without_escapes(a)
+    return inner == a or re.sub(r"\\([\\'])", r'\1', inner) == a
+
+
 def classify(a, x):
     if a is x or a == x:
         return None
@@ -93,17 +111,21 @@ def classify(a, x):
         return 'expanded'
     # kubectl also keeps whitespace around the value; look past it for quotes and comments.
     trimmed = x.strip()
-    if (len(trimmed) >= 2 and trimmed[0] == trimmed[-1] and trimmed[0] in "\"'"
-            and not (len(a) >= 2 and a[0] == a[-1] and a[0] in "\"'")):
-        return 'quotes_kept'
+    # Check comments before quotes: '"open # say "hi"' starts and ends with '"', but its
+    # last quote belongs to the comment.
     if a.startswith(x) and a[len(x):].lstrip().startswith('#'):
         return 'cut_at_hash'
     if any(text.startswith(a) and text[len(a):].lstrip().startswith('#') for text in (x, trimmed)):
         return 'comment_kept'
+    # Check before quotes: in '`"x"`' the double quotes belong to the value.
+    if f'`{x}`' == a.strip() or f'`{a}`' == trimmed:
+        return 'backticks'
     # The other parser kept both the quotes and the comment after them.
     if any(trimmed.startswith(quote + a + quote) and trimmed[len(a) + 2:].lstrip().startswith('#')
-           for quote in "\"'"):
+           for quote in "\"'`"):
         return 'comment_kept'
+    if a.startswith(f'`{x}`') and a[len(x) + 2:].lstrip().startswith('#'):
+        return 'cut_at_hash'
     quoted = re.match(r'"((?:\\.|[^"\\])*)"\s*#', trimmed, re.DOTALL)
     if quoted and _without_escapes(quoted.group(1)) == _without_escapes(a):
         return 'comment_kept'
@@ -111,6 +133,8 @@ def classify(a, x):
     quoted = re.match(r"'((?:\\.|[^'\\])*)'\s*#", trimmed, re.DOTALL)
     if quoted and re.sub(r"\\([\\'])", r'\1', quoted.group(1)) == a:
         return 'comment_kept'
+    if _quotes_kept(a, trimmed):
+        return 'quotes_kept'
     if x.strip() == a.strip():
         return 'whitespace'
     if x.replace('\r\n', '\n') == a.replace('\r\n', '\n'):
