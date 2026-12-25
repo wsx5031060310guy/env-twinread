@@ -162,11 +162,8 @@ def main(argv=None):
     except ImportError:
         args_parser.fail('python-dotenv is not installed')
     readings = {name: parse(name, absolute) for name in names}
-    if args.want is not None and readings[args.want]['status'] != 'ok':
-        result = readings[args.want]
-        # Not result['error']: a "duplicate key" kubectl names can be a line of a multi-line value.
-        reason = result['reason'] if result['status'] == 'skipped' else 'it reported an error'
-        args_parser.fail(f'--want {args.want} did not read the file: {reason}')
+    if args.want is not None and readings[args.want]['status'] == 'skipped':
+        args_parser.fail(f"--want {args.want} did not read the file: {readings[args.want]['reason']}")
     rows, total = compare(readings, content)
     ok_count = sum(result['status'] == 'ok' for result in readings.values())
     exit_code = (2 if ok_count < 2 else
@@ -174,6 +171,16 @@ def main(argv=None):
     if args.suggest:
         from .suggest import suggest, text_lines
         suggestions = suggest(absolute, readings, content, args.want, args.show_values)
+        # kubectl can take part once the lines it rejects are changed; other failures are final.
+        if (args.want is not None and readings[args.want]['status'] == 'error'
+                and args.want not in suggestions['parsers']):
+            args_parser.fail(f'--want {args.want} did not read the file: it reported an error')
+        # The "duplicate key" kubectl names can be a line of a multi-line value.
+        failed = readings.get('kubectl', {})
+        if failed.get('error', '').startswith('duplicate key ') and not any(
+                failed['error'] == f'duplicate key {key}'
+                for result in readings.values() if result['status'] == 'ok' for key in result['values']):
+            readings['kubectl'] = {**failed, 'error': 'duplicate key'}
     if args.json:
         public_parsers = {}
         for name, result in readings.items():

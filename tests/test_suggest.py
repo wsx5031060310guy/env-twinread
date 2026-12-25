@@ -127,6 +127,37 @@ exit 1
     assert_hidden(result.stderr, 'Wq7Kd2Rm')
 
 
+@pytest.mark.parametrize('args', [(), ('--json',)])
+def test_want_kubectl_lists_the_lines_it_needs_changed(tmp_path, args):
+    need('node', 'kubectl')
+    libs = ('--libs', 'python-dotenv,node,kubectl', '--suggest', '--want', 'kubectl')
+    path = write(tmp_path, 'export A=1\nB=old\nB="Rm4Xt"\nM="Pz5vLn\nHj8sTc"\n')
+    result = run(path, *libs, *args)
+    assert result.returncode == 1, result.stderr
+    for value in ('Rm4Xt', 'Pz5vLn', 'Hj8sTc'):
+        assert_hidden(result.stdout + result.stderr, value)
+    if args:
+        report = json.loads(result.stdout)['suggestions']
+        assert [change['line'] for change in report['file_changes']] == [1, 2, 4]
+        entries = {entry['key']: entry['status'] for entry in report['keys']}
+        assert entries == {'B': 'no_spelling', 'M': 'no_value'}
+    else:
+        assert "line 1: remove 'export'  (for kubectl)" in result.stdout
+        assert 'line 2: remove it; line 3 defines the same key again' in result.stdout
+
+
+@pytest.mark.parametrize('want', [(), ('--want', 'kubectl')])
+@pytest.mark.parametrize('args', [(), ('--json',)])
+def test_a_duplicate_line_inside_a_value_is_not_named(tmp_path, want, args):
+    need('kubectl')
+    path = write(tmp_path, 'M="Pz5vLn\nWq7Kd2Rm\nWq7Kd2Rm\nHj8sTc"\nQ=1\n')
+    result = run(path, '--libs', 'python-dotenv,kubectl', '--suggest', *want, *args)
+    assert result.returncode == 2
+    assert 'put the value on one line' in result.stdout
+    for value in ('Pz5vLn', 'Wq7Kd2Rm', 'Hj8sTc'):
+        assert_hidden(result.stdout + result.stderr, value)
+
+
 # Quoted and unquoted sources with every character that the parsers treat differently.
 AWKWARD = {
     'hash': 'Wq7#Kd2',

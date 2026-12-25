@@ -112,7 +112,7 @@ env-twinread --help
 - `--json`: machine-readable report, with the same no-values rule.
 - `--show-values`: also print the values and the parsers' raw error messages. Use it locally; don't paste the output anywhere.
 - `--suggest`: for each differing key, find a spelling the parsers all read the same. See [Fixing what it finds](#fixing-what-it-finds).
-- `--want NAME`: with `--suggest`, use the value this parser reads as the right one, for every differing key. `NAME` must be one of the parsers being compared, and it must have read the file; otherwise the exit code is 3.
+- `--want NAME`: with `--suggest`, use the value this parser reads as the right one, for every differing key. `NAME` must be one of the parsers being compared, and it must have read the file; otherwise the exit code is 3. kubectl also counts if it can read the file after the line changes that `--suggest` lists.
 - `--install-js`: install the pinned npm `dotenv` parser into `$XDG_CACHE_HOME/env-twinread/node` (or `~/.cache/env-twinread/node`). With `PATH`, compare after installation. The file's nearby `node_modules` and the current project's `node_modules` take precedence over the cache. Installation output goes to stderr; installation failures return exit code 3.
 - `--version`: print `env-twinread` and its installed version.
 - `-h`, `--help`: print the options and exit codes.

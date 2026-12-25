@@ -371,6 +371,9 @@ def _suggest(reader, readings, content, want, show_values, report):
                 names = [name for name in readings if name in names or name == 'kubectl']
                 lines, unread = fixed, dropped
     report['parsers'] = names
+    if want and want not in names:
+        report['reason'] = f'{want} could not read the file'
+        return
     if len(names) < 2:
         report.update(status='not_compared', reason='fewer than 2 parsers can be compared')
         return

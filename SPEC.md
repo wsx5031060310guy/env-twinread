@@ -105,7 +105,7 @@ In text output, if `key.isprintable()` is false, print `repr(key)` instead. That
 | 0 | At least 2 parsers are ok, all keys match, and no parser returned an error |
 | 1 | At least one key differs, or at least one parser returned an error (failing to read the file is itself a difference), and at least 2 parsers are ok |
 | 2 | Fewer than 2 parsers are ok; comparison is not possible |
-| 3 | File does not exist, is a directory, cannot be read, or invalid arguments (argparse errors must also exit with 3, not 2); python-dotenv is not installed; or `--install-js` failed; or `--want` names a parser that is unknown, not selected, or did not read the file, or is used without `--suggest` |
+| 3 | File does not exist, is a directory, cannot be read, or invalid arguments (argparse errors must also exit with 3, not 2); python-dotenv is not installed; or `--install-js` failed; or `--want` names a parser that is unknown, not selected, or did not read the file (for kubectl: not even after the line changes `--suggest` lists), or is used without `--suggest` |
 
 ## Output
 
@@ -174,7 +174,7 @@ Adds a section after the text report, or a top-level `suggestions` object in JSO
 5. **Verification** uses the real `parse()`. All open keys go into one temporary file per spelling, separated by comment lines that end a quote left open. If a parser rejects the file, it is split in halves. Then the complete file with all suggested lines in place is read once more; a spelling that fails there is reported as `unverified`, not suggested. A timeout, a missing parser, or a different parser version stops the run without any suggestion.
 6. **No spelling**: print `no spelling works for all of: ...` and the largest set of parsers that agree, with its spelling.
 7. **Environment**: if the line or any reading contains `${...}`, or compose expanded a `$NAME`, or compose or kubectl may take a bare `KEY` from the environment, do not say `verified`; say that the result is not guaranteed.
-8. **Values**: the same rule as the rest of the output. Only `--show-values` adds the line to paste (`replacement` in JSON). When the target differs from the text in the file, say which parser's reading to use.
+8. **Values**: the same rule as the rest of the output. Only `--show-values` adds the line to paste (`replacement` in JSON). When the target differs from the text in the file, say which parser's reading to use. With `--suggest`, kubectl's `duplicate key <key>` names the key only when another parser reads that key: it can be a line of a multiline value.
 9. **Temporary files**: directory mode 0700, files 0600, deleted after every read; the directory is removed on success, failure, Ctrl-C, SIGTERM and SIGHUP.
 
 ## Acceptance Criteria (Measured Values: python-dotenv 1.2.4, Node v24.23.0, npm dotenv 18.0.10, docker compose 5.8.1, kubectl v1.36.1, macOS, 2026-12-10)
