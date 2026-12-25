@@ -41,7 +41,20 @@ The same `.env` line can give each tool a different value, and none of them rais
 
 3. In JSON, `keys[].groups` shows which parsers agree for each key. Group `A` is the largest; every other group has a `kind` that says how it differs from `A`. Skipped parsers appear in `parsers` with `status` `skipped` and a `reason`, failed ones with `status` `error` and an `error`; `skipped` and `failed` are headings in the text report, not top-level JSON fields.
 
-4. Fix the file, then run again until the parsers this project uses agree:
+4. Ask for verified spellings, limited to the parsers this project uses:
+
+   ```sh
+   env-twinread .env --libs python-dotenv,node --suggest
+   ```
+
+   `--suggest` needs a version newer than 0.2.1. If the option is unknown, use the table below.
+
+   - Apply `Change these lines first`, then the spelling given for each key. Only `verified with ...` was checked with the real parsers.
+   - Without `--want`, it keeps the value most parsers read. Check that this is the right one: Node and npm dotenv can outvote Python with a value cut at `#`. On a tie it asks for `--want NAME`; if you don't know which reading is right, ask the user.
+   - `no spelling works for all of` means the file cannot serve all of them: give one tool its own file, or change the value.
+   - Run again after the edit; exit code 0 means they agree.
+
+   What each kind means, and the usual fix:
 
    | kind | What happened | Fix |
    |---|---|---|
@@ -54,9 +67,9 @@ The same `.env` line can give each tool a different value, and none of them rais
    | `backslashes`, `backticks`, `dollar_escape` | Escape rules differ | Avoid `\"`, backticks and `$$` in shared files |
    | `absent` / `extra` | Some parsers skip the line or key | Use plain `KEY=value` lines; no `export`, `:` or duplicate keys if kubectl reads the file |
 
-   No single spelling satisfies every parser: quoting fixes Node and npm dotenv but kubectl then keeps the quotes. Choose the fix for the parsers this project uses.
+   Some values have no spelling that satisfies every parser: quoting fixes Node and npm dotenv but kubectl then keeps the quotes. Choose the fix for the parsers this project uses.
 
-5. Use `--show-values` only on your own machine, when you need to see the actual strings. Never paste its output into an issue, PR or chat.
+5. Use `--show-values` (with `--suggest` it prints the whole line to paste) only on your own machine, when you need to see the actual strings. Never paste its output into an issue, PR or chat.
 
 ## Report to the user
 

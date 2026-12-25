@@ -102,6 +102,7 @@ Python 3.11+. python-dotenv is installed with it. Run the `env-twinread` command
 
 ```
 env-twinread PATH [--json] [--show-values] [--libs LIST | --parsers LIST] [--install-js]
+                  [--suggest [--want NAME]]
 env-twinread --install-js
 env-twinread --version
 env-twinread --help
@@ -110,6 +111,8 @@ env-twinread --help
 - `--libs LIST`: compare only the parsers your project uses. `LIST` is one or more of `python-dotenv,node,dotenv,compose,kubectl`, in lowercase and separated by commas without spaces. The default is all five. The report always uses this order. `--parsers LIST` is an alias; if both are given, the last one wins.
 - `--json`: machine-readable report, with the same no-values rule.
 - `--show-values`: also print the values and the parsers' raw error messages. Use it locally; don't paste the output anywhere.
+- `--suggest`: for each differing key, find a spelling the parsers all read the same. See [Fixing what it finds](#fixing-what-it-finds).
+- `--want NAME`: with `--suggest`, use the value this parser reads as the right one, for every differing key. `NAME` must be one of the parsers being compared, and it must have read the file; otherwise the exit code is 3.
 - `--install-js`: install the pinned npm `dotenv` parser into `$XDG_CACHE_HOME/env-twinread/node` (or `~/.cache/env-twinread/node`). With `PATH`, compare after installation. The file's nearby `node_modules` and the current project's `node_modules` take precedence over the cache. Installation output goes to stderr; installation failures return exit code 3.
 - `--version`: print `env-twinread` and its installed version.
 - `-h`, `--help`: print the options and exit codes.
@@ -150,7 +153,58 @@ Group `A` is the largest group of parsers that agree. Every other group says how
 
 kubectl rejects the whole file when it contains `export`, a duplicate key, `KEY = value` with spaces, or a quoted value spanning lines. That shows up under `failed`. Invalid key names include the line number when it can be found; duplicate keys are reported by key name without a line number (for example, `duplicate key A`).
 
-No single spelling satisfies all five parsers. Quoting `PASS="abc#123"` fixes Node and npm dotenv, but then kubectl keeps the quotes. Decide which parsers your project actually uses, pass them with `--parsers`, and fix the file until they agree.
+Some values have no spelling that satisfies all five parsers. Quoting `PASS="abc#123"` fixes Node and npm dotenv, but then kubectl keeps the quotes. Decide which parsers your project actually uses, pass them with `--libs`, and let `--suggest` find a spelling they all read the same.
+
+## Fixing what it finds
+
+`--suggest` tells you how to write each differing key. It is not in 0.2.1; until the next release is on PyPI, install from the main branch: `pip install git+https://github.com/wsx5031060310guy/env-twinread`.
+
+With the `demo.env` above, `env-twinread demo.env --suggest` prints the same report, followed by:
+
+```console
+Suggestions (your file was not changed):
+APP_NAME  (line 2)  write only the value, without quotes, comments or extra spaces  -- verified with python-dotenv, node, dotenv, compose, kubectl
+DATABASE_URL  (line 3)  no spelling works for all of: python-dotenv, node, dotenv, compose, kubectl
+  at most: python-dotenv, node, dotenv, compose  -- wrap the value in single quotes
+SESSION_KEY  (line 5)  no spelling works for all of: python-dotenv, node, dotenv, compose, kubectl
+  at most: python-dotenv, node, dotenv, kubectl  -- write only the value, without quotes, comments or extra spaces
+LOG_DIR  (line 6)  no spelling works for all of: python-dotenv, node, dotenv, compose, kubectl
+  at most: node, dotenv, kubectl  -- write only the value, without quotes, comments or extra spaces
+  not guaranteed: the value depends on environment variables (such as ${VAR}), so the result can change
+GREETING  (line 7)  write only the value, without quotes, comments or extra spaces (use the value as python-dotenv reads it now; the file spells it differently)  -- verified with python-dotenv, node, dotenv, compose, kubectl
+API_TOKEN  (line 8)  write only the value, without quotes, comments or extra spaces  -- verified with python-dotenv, node, dotenv, compose, kubectl
+```
+
+This example exits **1**: `--suggest` never changes the exit code, and env-twinread never changes your file. Leave out the parsers you don't use and more keys can be fixed: without kubectl, `DATABASE_URL` gets a verified spelling and `SESSION_KEY` no longer differs.
+
+- The value to keep is the one most parsers read now (group `A`). That can be the wrong one: for `PASS=abc#123`, Node and npm dotenv together outvote python-dotenv with `abc`. Check group `A`, and use `--want NAME` to follow another parser.
+- If no reading has the most parsers, or most parsers read no value, nothing is guessed. You get one option per reading and choose with `--want`. With only two parsers every difference is a tie:
+
+  ```console
+  $ env-twinread app.env --libs python-dotenv,node --suggest
+  ...
+  PASS  (line 1)  no reading has the most parsers; choose the right one with --want
+    --want python-dotenv: wrap the value in single quotes  -- verified with python-dotenv, node
+    --want node: write only the value, without quotes, comments or extra spaces (use the value as node reads it now; the file spells it differently)  -- verified with python-dotenv, node
+  ```
+
+- Four spellings are tried, simplest first: no quotes, single quotes, double quotes, and double quotes with escapes. `verified with` means the real parsers read the value back from a temporary file, and again from a copy of your whole file with the suggested lines in place. "No spelling works" means none of these four does. Backtick quotes are not tried: only Node and npm dotenv accept them, and a shell that sources the file would run the contents.
+- Values with a reference such as `${VAR}` are never guaranteed, because the result changes with the environment.
+- If kubectl rejects the file (`export`, duplicate keys, spaces around `=`, values that span lines), or Node reads a BOM into the first key, the lines to change are listed first. The spellings below them assume those changes.
+- Values are not printed. Add `--show-values` to get the whole line, ready to paste; use it locally, like all `--show-values` output.
+- The temporary files contain your values. They are readable only by you and are removed when the run ends, also after an error, a timeout, Ctrl-C or SIGTERM. Only a forced kill (`kill -9`) or a crash of the machine can leave one behind.
+
+With `--json`, the report has one more field, `suggestions`:
+
+| Field | Content |
+|---|---|
+| `status` | `ok`, `nothing_to_change`, `not_compared` (fewer than two parsers) or `failed` (nothing could be verified); the last two have a `reason` |
+| `parsers`, `want` | the parsers every spelling has to satisfy, and the `--want` name or `null` |
+| `file_changes` | lines to change first: `line`, `end_line`, `reason`, and the `parsers` that need it |
+| `not_covered` | parsers that could not read the file, with the reason |
+| `keys` | `key`, `line` and `status` for each differing key |
+
+A key's `status` is `verified` or `depends_on_environment` (both with `spelling`, `text` and `parsers`), `no_spelling` (with the `best` partial one), `choose` (with `options`, one per `--want` name), `no_value` (the `--want` parser reads none), `unverified` (works alone, but not in this file), `bad_key` (kubectl does not accept the name) or `no_line` (its line was not found). `replacement`, the line to paste, is there only with `--show-values`.
 
 ## Limits
 

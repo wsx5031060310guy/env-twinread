@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Add `--suggest`, which finds a spelling that the selected parsers all read the same for each differing key, checks it with the real parsers, and says so when there is none. It lists lines to change first when kubectl rejects the file. The file is not changed, and values stay hidden unless `--show-values` is given.
+- Add `--want NAME` to choose which parser's reading `--suggest` keeps; it is needed when no reading has the most parsers.
+
 ### Fixed
 
 - Report `comment_kept` instead of `other` when a parser keeps both the quotes and the trailing comment, as in `A="a#b" # note`.

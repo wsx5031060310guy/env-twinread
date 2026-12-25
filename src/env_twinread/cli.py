@@ -112,6 +112,10 @@ def main(argv=None):
                              help='comma-separated parsers: ' + ', '.join(PARSERS))
     args_parser.add_argument('--parsers', dest='libs', metavar='LIST',
                              help='alias for --libs (same comma-separated parser names)')
+    args_parser.add_argument('--suggest', action='store_true',
+                             help='for each differing key, find a spelling the parsers all read the same')
+    args_parser.add_argument('--want', metavar='NAME',
+                             help='with --suggest: use what this parser reads as the right value')
     args_parser.add_argument('--install-js', action='store_true',
                              help='install npm dotenv in the user cache, then compare if PATH is given')
     args_parser.add_argument('--version', action='version', version=f'env-twinread {__version__}',
@@ -128,6 +132,15 @@ def main(argv=None):
         if unknown is not None:
             args_parser.fail(f'unknown parser in --libs: {unknown} (known: {", ".join(PARSERS)})')
         names = tuple(name for name in PARSERS if name in requested)
+    if args.want is not None:
+        if not args.suggest:
+            args_parser.fail('--want needs --suggest')
+        if args.want not in PARSERS:
+            args_parser.fail(f'unknown parser in --want: {args.want} (known: {", ".join(PARSERS)})')
+        if args.want not in names:
+            args_parser.fail(f'--want {args.want} is not in --libs')
+    if args.suggest and args.file is None:
+        args_parser.fail('--suggest needs PATH')
     if args.file is not None:
         path = Path(args.file)
         try:
@@ -149,10 +162,16 @@ def main(argv=None):
     except ImportError:
         args_parser.fail('python-dotenv is not installed')
     readings = {name: parse(name, absolute) for name in names}
+    if args.want is not None and readings[args.want]['status'] != 'ok':
+        result = readings[args.want]
+        args_parser.fail(f"--want {args.want} did not read the file: {result.get('reason') or result['error']}")
     rows, total = compare(readings, content)
     ok_count = sum(result['status'] == 'ok' for result in readings.values())
     exit_code = (2 if ok_count < 2 else
                  1 if rows or any(result['status'] == 'error' for result in readings.values()) else 0)
+    if args.suggest:
+        from .suggest import suggest, text_lines
+        suggestions = suggest(absolute, readings, content, args.want, args.show_values)
     if args.json:
         public_parsers = {}
         for name, result in readings.items():
@@ -186,10 +205,12 @@ def main(argv=None):
                     entry['value'] = _visible_value(group['value'])
                 groups.append(entry)
             public_rows.append({'key': row['key'], 'line': row['line'], 'groups': groups})
-        print(json.dumps({'tool': 'env-twinread', 'version': __version__, 'file': args.file,
-                          'parsers': public_parsers, 'libraries': libraries, 'keys': public_rows,
-                          'summary': {'keys': total, 'differ': len(rows), 'exit_code': exit_code}},
-                         ensure_ascii=True))
+        report = {'tool': 'env-twinread', 'version': __version__, 'file': args.file,
+                  'parsers': public_parsers, 'libraries': libraries, 'keys': public_rows,
+                  'summary': {'keys': total, 'differ': len(rows), 'exit_code': exit_code}}
+        if args.suggest:
+            report['suggestions'] = suggestions
+        print(json.dumps(report, ensure_ascii=True))
     else:
         print(f'env-twinread {__version__}  {args.file}')
         read_by = [_parser_display(name, result, args.show_values)
@@ -215,6 +236,8 @@ def main(argv=None):
             print(f'\n{len(rows)} of {total} keys read differently.')
         else:
             print(f'\nAll {total} keys read the same.')
+        if args.suggest:
+            print('\n' + '\n'.join(text_lines(suggestions, args.show_values)))
     return exit_code
 
 

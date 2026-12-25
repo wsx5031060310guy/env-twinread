@@ -9,14 +9,14 @@ Users: teams sharing the same `.env` file across a Python backend, a Node fronte
 ## Scope
 
 **In scope:**
-- Command `env-twinread PATH`, with options `--json`, `--show-values`, `--libs LIST` (alias `--parsers LIST`), `--install-js`, `--version`, and `-h`/`--help`. `PATH` may be omitted with `--install-js`.
+- Command `env-twinread PATH`, with options `--json`, `--show-values`, `--libs LIST` (alias `--parsers LIST`), `--install-js`, `--suggest`, `--want NAME`, `--version`, and `-h`/`--help`. `PATH` may be omitted with `--install-js`.
 - Five parsers, with fixed names and fixed order (referred to below as the "canonical order"): `python-dotenv`, `node`, `dotenv`, `compose`, `kubectl`.
 - Output must include the version of each parser used in the run, because parser version changes can change the results.
 
 **Out of scope (v1):**
 - `bash source`: it executes file contents (backticks, `$(...)`), so it must never be used to read the file. The README must state why.
 - `docker run --env-file`: requires an image to read the result. Observed behavior matches kubectl, preserving quotes verbatim; the README must mention this.
-- MCP server, auto-fixing, and `.env.example` diffing (many existing tools already cover these).
+- MCP server, changing the user's file (`--suggest` only says what to write), and `.env.example` diffing (many existing tools already cover these).
 
 ## Package
 
@@ -27,6 +27,7 @@ Users: teams sharing the same `.env` file across a Python backend, a Node fronte
 - Files:
   - `src/env_twinread/parsers.py`: the five parsers, plus availability and version detection.
   - `src/env_twinread/compare.py`: grouping, difference kinds, line numbers, and report data structures.
+  - `src/env_twinread/suggest.py`: `--suggest`: finding and verifying spellings, and their text output.
   - `src/env_twinread/cli.py`: argparse, text and JSON output, and exit codes.
   - `src/env_twinread/__init__.py`
 - Pre-existing files (do not modify): `tests/fixtures/*.env` (measured samples), `tests/package.json` and `tests/package-lock.json` (pin npm dotenv to 18.0.10 for integration tests; install with `npm ci --prefix tests --ignore-scripts`).
@@ -104,7 +105,7 @@ In text output, if `key.isprintable()` is false, print `repr(key)` instead. That
 | 0 | At least 2 parsers are ok, all keys match, and no parser returned an error |
 | 1 | At least one key differs, or at least one parser returned an error (failing to read the file is itself a difference), and at least 2 parsers are ok |
 | 2 | Fewer than 2 parsers are ok; comparison is not possible |
-| 3 | File does not exist, is a directory, cannot be read, or invalid arguments (argparse errors must also exit with 3, not 2); python-dotenv is not installed; or `--install-js` failed |
+| 3 | File does not exist, is a directory, cannot be read, or invalid arguments (argparse errors must also exit with 3, not 2); python-dotenv is not installed; or `--install-js` failed; or `--want` names a parser that is unknown, not selected, or did not read the file, or is used without `--suggest` |
 
 ## Output
 
@@ -161,6 +162,20 @@ The report is printed on one line; it is wrapped here for reading. Example for a
 - Keys in `parsers` are ordered in canonical order and include all requested parsers.
 - `keys` lists only keys that differ.
 - With `--show-values`, each group includes an additional `value` field: strings as-is, None as `null`, and undefined as `{"undefined": true}`. **Without it, no values and no raw error messages may appear anywhere in the JSON.**
+
+## Suggestions (`--suggest`)
+
+Adds a section after the text report, or a top-level `suggestions` object in JSON. Without it, the output is unchanged. It never changes the exit code or the user's file.
+
+1. **Parsers**: the selected parsers that read the file. kubectl also counts when it reads the file after the line changes in step 2. Others that failed are listed as not covered. With fewer than two, there is no suggestion.
+2. **Line changes**, listed before any key, each with its line and reason. For kubectl: `export`, spaces around `=`, `:` instead of `=`, earlier duplicates of a key, names it does not accept, and quoted values that span lines. For Node: a BOM read into the first key. The parser must then read a temporary copy with these changes; if kubectl still cannot, it is not covered.
+3. **Target value**: the value of `--want NAME` when given, otherwise of the largest group. When the largest group is tied or has no value, do not guess: list one option per group that has a value, and ask for `--want`. A key that spans lines has no kubectl reading, so kubectl does not count for it.
+4. **Spellings**, in this order: `unquoted`, `single_quotes`, `double_quotes`, `double_quotes_escaped` (`\\`, `\"`, `\n`, `\r`). Use the first that every parser reads as the target. A value with a line break is never spelled over several lines when kubectl takes part. `export` is kept when kubectl does not take part.
+5. **Verification** uses the real `parse()`. All open keys go into one temporary file per spelling, separated by comment lines that end a quote left open. If a parser rejects the file, it is split in halves. Then the complete file with all suggested lines in place is read once more; a spelling that fails there is reported as `unverified`, not suggested. A timeout, a missing parser, or a different parser version stops the run without any suggestion.
+6. **No spelling**: print `no spelling works for all of: ...` and the largest set of parsers that agree, with its spelling.
+7. **Environment**: if the line or any reading contains `${...}`, or compose expanded a `$NAME`, or compose or kubectl may take a bare `KEY` from the environment, do not say `verified`; say that the result is not guaranteed.
+8. **Values**: the same rule as the rest of the output. Only `--show-values` adds the line to paste (`replacement` in JSON). When the target differs from the text in the file, say which parser's reading to use.
+9. **Temporary files**: directory mode 0700, files 0600, deleted after every read; the directory is removed on success, failure, Ctrl-C, SIGTERM and SIGHUP.
 
 ## Acceptance Criteria (Measured Values: python-dotenv 1.2.4, Node v24.23.0, npm dotenv 18.0.10, docker compose 5.8.1, kubectl v1.36.1, macOS, 2026-12-10)
 
@@ -224,4 +239,5 @@ The report is printed on one line; it is wrapped here for reading. Example for a
 - `tests/test_compare.py`: pure logic; uses hand-crafted parser results to test grouping, group order, every difference kind (at least one matching case and one non-matching case for each), line numbers, and key order. Does not spawn subprocesses.
 - `tests/test_parsers.py`: integration tests checking each item in the acceptance tables above. When a parser is unavailable, skip that test with `pytest.skip` rather than failing. Expected values for node and dotenv are based on Node 24; when the major version of `node` is not 24, skip the expected-value tests for node and dotenv. npm dotenv must be resolved from `tests/node_modules`; skip if not found.
 - `tests/test_cli.py`: exit codes, `--json` structure, `--parsers`, redaction rules (secret, multiline), and the cleared-`PATH` scenario.
+- `tests/test_suggest.py`: `--suggest` and `--want`: verified spellings, ties, redaction, cleanup after errors, timeouts and signals, and batching.
 - Every difference-kind rule must have tests; deliberately breaking any rule must make the tests fail.
