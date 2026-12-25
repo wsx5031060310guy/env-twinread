@@ -118,7 +118,7 @@ def classify(a, x):
     if any(text.startswith(a) and text[len(a):].lstrip().startswith('#') for text in (x, trimmed)):
         return 'comment_kept'
     # Check before quotes: in '`"x"`' the double quotes belong to the value.
-    if f'`{x}`' == a or f'`{a}`' == trimmed:
+    if f'`{x}`' == a.strip() or f'`{a}`' == trimmed:
         return 'backticks'
     # The other parser kept both the quotes and the comment after them.
     if any(trimmed.startswith(quote + a + quote) and trimmed[len(a) + 2:].lstrip().startswith('#')

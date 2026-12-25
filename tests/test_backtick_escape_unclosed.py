@@ -25,6 +25,10 @@ NODE_MODULES = Path(__file__).parent.resolve() / 'node_modules'
     # kubectl also keeps the spaces around the backticks.
     ('a', '  `a`  ', 'backticks'),
     (' a ', '` a ` ', 'backticks'),
+    # The same difference when group A is the one with the backticks and spaces.
+    ('  `a`  ', 'a', 'backticks'),
+    ('` a ` ', ' a ', 'backticks'),
+    (' `"x"` ', '"x"', 'backticks'),
     # A=`a`#n: the comment is also kept or dropped, like after other quotes.
     ('`a`#n', 'a', 'cut_at_hash'),
     ('`a`# costs $5', 'a', 'cut_at_hash'),
@@ -48,6 +52,13 @@ def test_backtick_kind(a, x, kind):
     ('"x\ty"', '"\\"x\\ty\\""', 'quotes_kept'),
     ('"\\x$y"', '"\\"\\\\x\\$y\\""', 'quotes_kept'),
     ("'x'", "'\\'x\\''", 'quotes_kept'),
+    # A="\"\\t\"", A="\"\\$\"" and A="\"\\\\\"": the decoded value still has a backslash.
+    (r'"\t"', r'"\"\\t\""', 'quotes_kept'),
+    (r'"\$"', r'"\"\\$\""', 'quotes_kept'),
+    (r'"\\"', r'"\"\\\\\""', 'quotes_kept'),
+    (r'\"\\t\"', r'"\t"', 'backslashes'),
+    (r'\"\\$\"', r'"\$"', 'backslashes'),
+    (r'\"\\\\\"', r'"\\"', 'backslashes'),
     # A="'x'" and A='"x"'
     ("'x'", '"\'x\'"', 'quotes_kept'),
     ('"x"', "'\"x\"'", 'quotes_kept'),
