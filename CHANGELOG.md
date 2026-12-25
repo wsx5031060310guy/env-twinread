@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Report the new kind `line_endings` instead of `other` when parsers differ only in keeping CRLF inside a multiline value.
 - Report the line number of a key with a BOM in front of it on a later line, as left by joining two files: npm dotenv drops the BOM, and python-dotenv keeps it in a bare `KEY`.
 - Report the line number of keys such as `B: "x"` or `'B'=x` that follow a value with an unclosed quote, including names that start with a digit or contain a hyphen (`1B`, `A-B`).
+- Report `backticks` instead of `quotes_kept` when a value in backticks is itself quoted, as in ``A=`"x"` ``, and instead of `other` when kubectl also keeps the spaces around the backticks.
+- Report `cut_at_hash` or `comment_kept` instead of `other`, `expanded`, or `not_expanded` for a comment after a value in backticks, as in ``A=`x`#note``.
+- Report `quotes_kept` instead of `other` when the value inside the kept quotes is itself quoted, as in `A="\"x\""` or `A="'x'"`, and `backslashes` instead of `quotes_kept` when two parsers differ only in decoding `\"`.
+- Report `comment_kept` instead of `quotes_kept` when the comment ends in the same quote as the value starts with, as in `A="x" # say "hi"` or, with an unclosed quote, `A="open # say "hi"`.
 
 ## [0.2.1] - 2026-12-12
 
