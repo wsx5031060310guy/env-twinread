@@ -441,23 +441,66 @@ def test_a_timeout_stops_without_a_suggestion(tmp_path, monkeypatch, capsys):
     assert path.read_bytes() == before
 
 
+@pytest.mark.parametrize(('text', 'names', 'status', 'replacement'), [
+    # python-dotenv reads 'K' as K, on the same line or on another one.
+    ("'K'=abc#123\n", 'python-dotenv,node', 'verified', "K='abc#123'"),
+    ("K=1\n'K'=abc#123\n", 'python-dotenv,node', 'verified', "K='abc#123'"),
+    # compose, and npm dotenv after a BOM, read the second line as K. K=1 is right, but that line undoes it.
+    ('K=1\nK:x=abc#123\n', 'node,compose', 'unverified', None),
+    ('K=1\n\ufeffexport K="a\\"b#c"\n', 'node,dotenv', 'unverified', None),
+])
+def test_two_names_for_one_key_are_checked_apart(tmp_path, text, names, status, replacement):
+    # In one file the candidate for the other name would replace the one for K.
+    need(*names.split(','))
+    report = suggestions(write(tmp_path, text), '--libs', names, '--show-values')
+    entries = {entry['key']: entry for entry in report['keys']}
+    assert len(entries) == 2
+    option = entries['K']['options'][0]
+    assert option['want'] == names.split(',')[0]
+    assert (option['status'], option.get('replacement')) == (status, replacement)
+
+
+@pytest.mark.parametrize(('value', 'replacement'), [('"a"', 'export K=a'), ('"a\nb"', "export K='a\nb'")])
+def test_an_option_for_the_same_line_does_not_reject_a_suggestion(tmp_path, value, replacement):
+    # Only node reads the tab as part of the key; its option replaces the line, not the value of K.
+    need('node', 'dotenv')
+    path = write(tmp_path, f'export\tK={value}\n')
+    report = suggestions(path, '--libs', 'python-dotenv,node,dotenv', '--show-values')
+    entries = {entry['key']: entry for entry in report['keys']}
+    assert (entries['K']['status'], entries['K']['replacement']) == ('verified', replacement)
+    assert [option['want'] for option in entries['export\tK']['options']] == ['node']
+
+
 @needs_node
-def test_a_spelling_that_other_lines_break_is_not_suggested(tmp_path):
+@pytest.mark.parametrize(('text', 'want', 'verified'), [
     # Alone, X could keep its opening quote; the quote on the next line closes it.
-    path = write(tmp_path, "X='Wq7Kd2\nPASS=abc#123\nY='z'\n")
-    report = suggestions(path, *PY_NODE, '--want', 'node', '--show-values')
-    for entry in report['keys']:
-        if entry['status'] != 'verified':
-            continue
-        first = entry['line'] - 1
-        lines = path.read_text().splitlines()
-        lines[first] = entry['replacement']
-        for other in report['keys']:
-            if other['status'] == 'verified' and other is not entry:
-                lines[other['line'] - 1] = other['replacement']
-        fixed = write(tmp_path, '\n'.join(lines) + '\n', 'fixed.env')
-        values = [parse(name, fixed)['values'].get(entry['key']) for name in ('python-dotenv', 'node')]
-        assert values[0] == values[1]
+    ("X='Wq7Kd2\nPASS=abc#123\nY='z'\n", 'node', ['X']),
+    # B works only while the line for A is replaced too, and that spelling of A fails.
+    ('B=\'abc\nA="x\\"y#z"\nB=abc#123\n', 'python-dotenv', []),
+])
+def test_a_spelling_that_other_lines_break_is_not_suggested(tmp_path, text, want, verified):
+    path = write(tmp_path, text)
+    report = suggestions(path, *PY_NODE, '--want', want, '--show-values')
+    lines = path.read_text().splitlines()
+    fixed = [entry for entry in report['keys'] if entry['status'] == 'verified']
+    for entry in fixed:
+        lines[entry['line'] - 1] = entry['replacement']
+    target = write(tmp_path, '\n'.join(lines) + '\n', 'fixed.env')
+    for entry in fixed:
+        values = [parse(name, target)['values'].get(entry['key']) for name in ('python-dotenv', 'node')]
+        assert values == [parse(want, path)['values'][entry['key']]] * 2
+    assert [entry['key'] for entry in fixed] == verified
+
+
+@needs_node
+def test_an_option_that_needs_a_partial_spelling_is_not_verified(tmp_path):
+    # The quote in A='x#y' closes the one on the line above, unless that line takes its partial spelling.
+    path = write(tmp_path, "'K'='abc\nA=`x#y`\n")
+    entries = {entry['key']: entry for entry in suggestions(path, *PY_NODE)['keys']}
+    assert entries["'K'"]['options'][0]['status'] == 'no_spelling'
+    assert {option['want']: option['status'] for option in entries['A']['options']}['node'] == 'unverified'
+    alone = {entry['key']: entry['status'] for entry in suggestions(path, *PY_NODE, '--want', 'node')['keys']}
+    assert alone['A'] == 'unverified'
 
 
 def test_demo_with_every_parser():

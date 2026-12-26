@@ -33,6 +33,9 @@ FENCE = ('#"', "#'", '#`')
 # How parse() reports a timeout: Python's message, which starts with the command it
 # ran. Anything else, whatever its wording, is the parser's own error.
 TIMED_OUT = re.compile(r"Command '\['(?:node|docker|kubectl)', ")
+# The part that every name for the key of one line shares: python-dotenv unquotes 'KEY',
+# compose ends a key at ':', npm dotenv skips a BOM, and node can keep 'export' in the key.
+BASE_KEY = re.compile(r"(?:[\s\ufeff':]|export\s)*([^\s\ufeff':]*)")
 KUBECTL_KEY = re.compile(r'(?!\.\.|\.$)[-._a-zA-Z][-._a-zA-Z0-9]*')
 CLOSING = {'"': re.compile(r'(?:\\.|[^"\\])*"(.*)'), "'": re.compile(r"[^']*'(.*)"),
            '`': re.compile(r'[^`]*`(.*)')}
@@ -245,8 +248,9 @@ class _Search:
                 # kubectl would reject the whole file over a value that spans lines.
                 if value is None or ('kubectl' in self.names and self.newline in value):
                     continue
-                # One file cannot hold the same key twice.
-                place = next((file for file in files if all(key != item['key'] for key, _, _ in file)), None)
+                # One file cannot hold two lines that a parser may read as the same key.
+                place = next((file for file in files
+                              if all(other['base'] != item['base'] for _, _, other in file)), None)
                 if place is None:
                     files.append(place := [])
                 place.append((item['key'], f"{item['prefix']}{item['key']}={value}", item))
@@ -272,10 +276,13 @@ class _Search:
                     item.update(spelling='unquoted', written=line, parsers=list(self.names))
 
     def check_in_file(self, items):
-        """Read the whole file with these spellings in place; mark items that fail there."""
-        items = [item for item in items if item['written'] is not None]
+        """Read the whole file with these spellings in place; mark items that fail there.
+
+        Items marked before are left out. Return whether any more were marked.
+        """
+        items = [item for item in items if item['written'] is not None and not item.get('fails_in_file')]
         if not items:
-            return
+            return False
         lines = list(self.lines)
         for item in items:
             first, last = item['place']
@@ -288,6 +295,7 @@ class _Search:
             for item in items:
                 if name in item['parsers'] and values.get(item['key'], UNDEFINED) != item['target']:
                     item['fails_in_file'] = True
+        return any(item.get('fails_in_file') for item in items)
 
 
 def _depends_on_environment(item, row, names):
@@ -405,8 +413,9 @@ def _suggest(reader, readings, content, want, show_values, report):
 
         def make(group):
             exported = re.match(r'[ \t]*export[ \t]', source) and 'kubectl' not in names
-            item = {'key': key, 'place': place, 'source': source, 'target': group['value'],
-                    'read_by': want or group['parsers'][0], 'prefix': 'export ' if exported else ''}
+            item = {'key': key, 'base': BASE_KEY.match(key).group(1), 'place': place, 'source': source,
+                    'target': group['value'], 'read_by': want or group['parsers'][0],
+                    'prefix': 'export ' if exported else ''}
             item['environment'] = _depends_on_environment(item, row, names)
             return item
 
@@ -431,12 +440,17 @@ def _suggest(reader, readings, content, want, show_values, report):
         pending.append((entry, None, item))
     search = _Search(reader, names, lines, separator, newline)
     search.solve([item for _, _, item in pending])
-    complete = [item for item in fixed_items if len(item['parsers']) == len(names)]
-    search.check_in_file(complete)
-    if len(complete) != len(fixed_items):
-        search.check_in_file(fixed_items)
-    for items in chosen.values():
-        search.check_in_file(complete + items)
+    together = []
+    for items in ([], *chosen.values()):
+        # An option replaces its line, so a suggestion for that same line does not apply with it.
+        taken = {item['place'][0] for item in items}
+        items = [item for item in fixed_items if item['place'][0] not in taken] + items
+        # The verified ones have to work without the partial ones too.
+        complete = [item for item in items if len(item['parsers']) == len(names)]
+        together += [complete] if len(complete) == len(items) else [complete, items]
+    # The others may have passed only because of a line that is now left out: start over without it.
+    while any(search.check_in_file(items) for items in together):
+        pass
     for entry, option, item in pending:
         result = _item_result(item, names, show_values)
         if option is None:
