@@ -188,7 +188,7 @@ This example exits **1**: `--suggest` never changes the exit code, and env-twinr
     --want node: write only the value, without quotes, comments or extra spaces (use the value as node reads it now; the file spells it differently)  -- verified with python-dotenv, node
   ```
 
-- Four spellings are tried, simplest first: no quotes, single quotes, double quotes, and double quotes with escapes. `verified with` means the real parsers read the value back from a temporary file, and again from a copy of your whole file with the suggested lines in place. "No spelling works" means none of these four does. Backtick quotes are not tried: only Node and npm dotenv accept them, and a shell that sources the file would run the contents.
+- Four spellings are tried, simplest first: no quotes, single quotes, double quotes, and double quotes with escapes. `verified with` means the real parsers read the value back from a temporary file, and again from a copy of your whole file with the suggested lines in place, where the keys that all parsers read the same must keep their values. If the value spans lines, the text says which lines to replace. "No spelling works" means none of these four does. Backtick quotes are not tried: only Node and npm dotenv accept them, and a shell that sources the file would run the contents.
 - Values with a reference such as `${VAR}` are never guaranteed, because the result changes with the environment.
 - If kubectl rejects the file (`export`, duplicate keys, spaces around `=`, values that span lines), or Node reads a BOM into the first key, the lines to change are listed first. The spellings below them assume those changes.
 - Values are not printed. Add `--show-values` to get the whole line, ready to paste; use it locally, like all `--show-values` output.
@@ -204,7 +204,7 @@ With `--json`, the report has one more field, `suggestions`:
 | `not_covered` | parsers that could not read the file, with the reason |
 | `keys` | `key`, `line` and `status` for each differing key |
 
-A key's `status` is `verified` or `depends_on_environment` (both with `spelling`, `text` and `parsers`), `no_spelling` (with the `best` partial one), `choose` (with `options`, one per `--want` name), `no_value` (the `--want` parser reads none), `unverified` (works alone, but not in this file), `bad_key` (kubectl does not accept the name) or `no_line` (its line was not found). `replacement`, the line to paste, is there only with `--show-values`.
+A key's `status` is `verified` or `depends_on_environment` (both with `spelling`, `text` and `parsers`), `no_spelling` (with the `best` partial one), `choose` (with `options`, one per `--want` name), `no_value` (the `--want` parser reads none), `unverified` (works alone, but fails in this file or changes another key there), `bad_key` (kubectl does not accept the name) or `no_line` (its line was not found). `replacement`, the line to paste, is there only with `--show-values`.
 
 ## Limits
 

@@ -37,8 +37,8 @@ TIMED_OUT = re.compile(r"Command '\['(?:node|docker|kubectl)', ")
 # compose ends a key at ':', npm dotenv skips a BOM, and node can keep 'export' in the key.
 BASE_KEY = re.compile(r"(?:[\s\ufeff':]|export\s)*([^\s\ufeff':]*)")
 KUBECTL_KEY = re.compile(r'(?!\.\.|\.$)[-._a-zA-Z][-._a-zA-Z0-9]*')
-CLOSING = {'"': re.compile(r'(?:\\.|[^"\\])*"(.*)'), "'": re.compile(r"[^']*'(.*)"),
-           '`': re.compile(r'[^`]*`(.*)')}
+CLOSING = {'"': re.compile(r'(?:\\.|[^"\\])*".*'), "'": re.compile(r"[^']*'.*"),
+           '`': re.compile(r'[^`]*`.*')}
 
 
 class _Stopped(Exception):
@@ -162,10 +162,8 @@ def _definitions(lines, readings):
             closing = CLOSING.get(value[:1])
             if key in multiline and closing and not closing.fullmatch(value[1:]):
                 for number in range(index + 1, len(lines)):
-                    match = closing.fullmatch(lines[number].removesuffix('\r'))
-                    if match:
-                        if re.fullmatch(r'\s*(#.*)?', match.group(1)):
-                            last = number
+                    if closing.fullmatch(lines[number].removesuffix('\r')):
+                        last = number  # text after the quote is lost with this line, not read as a key
                         break
             found.append((index, last, key))
         index = last + 1
@@ -234,6 +232,8 @@ class _Search:
     def __init__(self, reader, names, lines, separator, newline):
         self.reader, self.names, self.lines = reader, names, lines
         self.separator, self.newline = separator, newline
+        self.before = {}  # what each parser reads from the file without any spelling
+        self.kept = {}  # for a key they read differently: the parsers whose reading must stay, by option
 
     def solve(self, items):
         """Add 'spelling', 'written' and 'parsers' of the best spelling to each item."""
@@ -275,14 +275,8 @@ class _Search:
                         for name in self.names):
                     item.update(spelling='unquoted', written=line, parsers=list(self.names))
 
-    def check_in_file(self, items):
-        """Read the whole file with these spellings in place; mark items that fail there.
-
-        Items marked before are left out. Return whether any more were marked.
-        """
-        items = [item for item in items if item['written'] is not None and not item.get('fails_in_file')]
-        if not items:
-            return False
+    def read_file(self, items):
+        """Return what each parser reads from the whole file with these spellings in place."""
         lines = list(self.lines)
         for item in items:
             first, last = item['place']
@@ -290,12 +284,45 @@ class _Search:
         if self.newline == '\r\n':
             lines = [line.removesuffix('\r') + '\r' for line in lines[:-1]] + lines[-1:]
         text = self.separator.join(lines)
+        return {name: self.reader.read(name, text) or {} for name in self.names}
+
+    def changes_others(self, after, items, option):
+        """Whether a key other than those of items is not read as before."""
+        own = {item['key'] for item in items}
         for name in self.names:
-            values = self.reader.read(name, text) or {}
-            for item in items:
-                if name in item['parsers'] and values.get(item['key'], UNDEFINED) != item['target']:
-                    item['fails_in_file'] = True
-        return any(item.get('fails_in_file') for item in items)
+            if not all(name in item['parsers'] for item in items):
+                continue  # A partial spelling promises nothing for this parser.
+            before = self.before[name]
+            for key in {**before, **after[name]}:
+                if (key not in own and before.get(key, UNDEFINED) != after[name].get(key, UNDEFINED)
+                        and (key not in self.kept or name in self.kept[key].get(option, self.kept[key][None]))):
+                    return True
+        return False
+
+    def check_in_file(self, items, option=None):
+        """Read the whole file with these spellings in place; mark items that fail there.
+
+        Items marked before are left out. Return whether any more were marked.
+        """
+        items = [item for item in items if item['written'] is not None and not item.get('fails_in_file')]
+        if not items:
+            return False
+        after = self.read_file(items)
+        failed = [item for item in items if any(after[name].get(item['key'], UNDEFINED) != item['target']
+                                                for name in item['parsers'])]
+        if not failed and self.changes_others(after, items, option):
+            # Blame one spelling: with those before it in place nothing else changes, with it something does.
+            good, bad = 0, len(items)
+            while bad - good > 1:
+                middle = (good + bad) // 2
+                if self.changes_others(self.read_file(items[:middle]), items, option):
+                    bad = middle
+                else:
+                    good = middle
+            failed = [items[good]]
+        for item in failed:
+            item['fails_in_file'] = True
+        return bool(failed)
 
 
 def _depends_on_environment(item, row, names):
@@ -328,6 +355,9 @@ def _spelling_result(item, show_values):
         text += f" (use the value as {item['read_by']} reads it now; the file spells it differently)"
     if not re.match(r'[ \t]*(?:export[ \t]+)?[^:=\s]+[ \t]*=', item['source']):
         text += "; use '=' after the key"
+    first, last = item['place']
+    if last > first:
+        text += f'; replace lines {first + 1}-{last + 1}'
     result = {'spelling': item['spelling'], 'text': text, 'parsers': item['parsers']}
     if show_values:
         result['replacement'] = item['written']
@@ -390,6 +420,7 @@ def _suggest(reader, readings, content, want, show_values, report):
     source_lines = content.split(separator)
     fixed_items, chosen = [], {}
     pending = []
+    kept = {}
     for row in rows:
         key = row['key']
         groups = row['groups']
@@ -398,6 +429,9 @@ def _suggest(reader, readings, content, want, show_values, report):
                       for group in groups]
             groups = sorted((group for group in groups if group['parsers']),
                             key=lambda group: -len(group['parsers']))
+        tie = len(groups) > 1 and len(groups[0]['parsers']) == len(groups[1]['parsers'])
+        alike = {name: group['parsers'] for group in groups for name in group['parsers']}
+        kept[key] = {None: alike.get(want, ()) if want else names if tie else groups[0]['parsers']}
         place = places.get(key) or places.get(key.lstrip('\ufeff'))
         if place is None and row['line'] is not None:
             place = row['line'] - 1, row['line'] - 1
@@ -409,11 +443,14 @@ def _suggest(reader, readings, content, want, show_values, report):
         if 'kubectl' in names and not KUBECTL_KEY.fullmatch(key):
             entry.update(status='bad_key')
             continue
-        source = '\n'.join(source_lines[place[0]:place[1] + 1])
 
         def make(group):
+            first, last = place
+            if '\n' not in group['value']:
+                last = first  # Only other parsers read on to the closing quote.
+            source = '\n'.join(source_lines[first:last + 1])
             exported = re.match(r'[ \t]*export[ \t]', source) and 'kubectl' not in names
-            item = {'key': key, 'base': BASE_KEY.match(key).group(1), 'place': place, 'source': source,
+            item = {'key': key, 'base': BASE_KEY.match(key).group(1), 'place': (first, last), 'source': source,
                     'target': group['value'], 'read_by': want or group['parsers'][0],
                     'prefix': 'export ' if exported else ''}
             item['environment'] = _depends_on_environment(item, row, names)
@@ -425,10 +462,10 @@ def _suggest(reader, readings, content, want, show_values, report):
                 entry.update(status='no_value', want=want)
                 continue
         else:
-            tie = len(groups) > 1 and len(groups[0]['parsers']) == len(groups[1]['parsers'])
             group = groups[0]
             if tie or not isinstance(group['value'], str):
                 entry.update(status='choose', reason='tie' if tie else 'no_value', options=[])
+                kept[key].update(alike)
                 for option in groups:
                     if isinstance(option['value'], str):
                         item = make(option)
@@ -440,16 +477,19 @@ def _suggest(reader, readings, content, want, show_values, report):
         pending.append((entry, None, item))
     search = _Search(reader, names, lines, separator, newline)
     search.solve([item for _, _, item in pending])
+    search.kept = kept
+    search.before = ({name: readings[name]['values'] for name in names}
+                     if separator.join(lines) == content and newline == '\n' else search.read_file([]))
     together = []
-    for items in ([], *chosen.values()):
+    for option, items in {None: [], **chosen}.items():
         # An option replaces its line, so a suggestion for that same line does not apply with it.
         taken = {item['place'][0] for item in items}
         items = [item for item in fixed_items if item['place'][0] not in taken] + items
         # The verified ones have to work without the partial ones too.
         complete = [item for item in items if len(item['parsers']) == len(names)]
-        together += [complete] if len(complete) == len(items) else [complete, items]
+        together += [(complete, option)] if len(complete) == len(items) else [(complete, option), (items, option)]
     # The others may have passed only because of a line that is now left out: start over without it.
-    while any(search.check_in_file(items) for items in together):
+    while any(search.check_in_file(items, option) for items, option in together):
         pass
     for entry, option, item in pending:
         result = _item_result(item, names, show_values)

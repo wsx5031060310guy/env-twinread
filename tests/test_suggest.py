@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
@@ -484,7 +485,9 @@ def test_a_spelling_that_other_lines_break_is_not_suggested(tmp_path, text, want
     lines = path.read_text().splitlines()
     fixed = [entry for entry in report['keys'] if entry['status'] == 'verified']
     for entry in fixed:
-        lines[entry['line'] - 1] = entry['replacement']
+        last = re.search(r'replace lines \d+-(\d+)', entry['text'])
+        first, last = entry['line'], int(last.group(1)) if last else entry['line']
+        lines[first - 1:last] = [entry['replacement']] + [''] * (last - first)
     target = write(tmp_path, '\n'.join(lines) + '\n', 'fixed.env')
     for entry in fixed:
         values = [parse(name, target)['values'].get(entry['key']) for name in ('python-dotenv', 'node')]
@@ -501,6 +504,63 @@ def test_an_option_that_needs_a_partial_spelling_is_not_verified(tmp_path):
     assert {option['want']: option['status'] for option in entries['A']['options']}['node'] == 'unverified'
     alone = {entry['key']: entry['status'] for entry in suggestions(path, *PY_NODE, '--want', 'node')['keys']}
     assert alone['A'] == 'unverified'
+
+
+@needs_node
+@pytest.mark.parametrize(('quote', 'start'), [('"', 'abc'), ("'", 'abc'), ('"', "'abc'")])
+def test_text_after_the_closing_quote_goes_with_the_value(tmp_path, quote, start):
+    # node takes line 3 into K. Left in the file, it would become the last definition of Q.
+    text = f'Q=good\nK={quote}{start}\nQ=evil{quote}tail\nZ=1\n'
+    entry, = suggestions(write(tmp_path, text), *PY_NODE, '--want', 'node', '--show-values')['keys']
+    assert (entry['key'], entry['line'], entry['status']) == ('K', 2, 'verified')
+    assert 'replace lines 2-3' in entry['text']
+    fixed = write(tmp_path, f"Q=good\n{entry['replacement']}\nZ=1\n", 'fixed.env')
+    for name in ('python-dotenv', 'node'):
+        assert parse(name, fixed)['values'] == {'Q': 'good', 'K': f'{start}\nQ=evil', 'Z': '1'}
+
+
+@needs_node
+def test_a_reading_of_one_line_replaces_only_that_line(tmp_path):
+    # node reads the backticks over two lines; python-dotenv reads K, and then Q.
+    path = write(tmp_path, 'K=`abc\nQ=evil`\n')
+    entry = suggestions(path, *PY_NODE, '--want', 'python-dotenv', '--show-values')['keys'][0]
+    assert (entry['key'], entry['status'], entry['replacement']) == ('K', 'verified', "K='`abc'")
+    assert 'replace lines' not in entry['text']
+
+
+def test_kubectl_changes_keep_the_text_after_a_closing_quote_with_the_value(tmp_path):
+    need('node', 'kubectl')
+    path = write(tmp_path, 'Q=good\nK="abc\nQ=evil"tail\n')
+    report = suggestions(path, '--libs', 'python-dotenv,node,kubectl')
+    assert [(change['line'], change['end_line']) for change in report['file_changes']] == [(2, 3)]
+    assert 'one line' in report['file_changes'][0]['reason']
+    assert [entry['key'] for entry in report['keys']] == ['K']
+
+
+@pytest.mark.parametrize(('text', 'names', 'want', 'statuses'), [
+    # The value of K ends on its third line, after an escaped quote. A line left over from it redefines Q.
+    ("Q=1\nPASS=abc#123\nK='a\nb\\'c\nQ=d'\nLAST=x#y\n", 'python-dotenv,dotenv', 'python-dotenv',
+     {'PASS': 'verified', 'K': 'unverified', 'LAST': 'verified'}),
+    # It adds R, which the wanted reading does not have.
+    ("K='a\nb\\'c\nR=`d#'\n", 'python-dotenv,node', 'python-dotenv', {'K': 'unverified', 'R': 'no_value'}),
+    # No reading of Q is the right one yet, so all of them have to stay. (compose reads Q:x=2 as Q.)
+    ("Q=1\nQ:x=2\nK='a\nb\\'c\nQ=d'\n", 'python-dotenv,node,compose', None,
+     {'Q': 'choose', 'Q:x': 'no_spelling', 'K': 'unverified'}),
+    # npm dotenv reads K on one line and then Q, which has no spelling of its own to put back.
+    ("K=\"a\\nb\nQ='a\"x#\\'d'\n", 'node,dotenv', 'dotenv', {'K': 'unverified', 'Q': 'no_spelling'}),
+])
+def test_a_spelling_that_changes_another_key_is_not_suggested(tmp_path, text, names, want, statuses):
+    need(*names.split(','))
+    report = suggestions(write(tmp_path, text), '--libs', names, *(('--want', want) if want else ()))
+    assert {entry['key']: entry['status'] for entry in report['keys']} == statuses
+
+
+def test_mixed_line_endings_are_not_taken_for_a_changed_key(tmp_path):
+    # The whole file is checked with CRLF, and compose keeps the CR inside Q.
+    need('node', 'compose')
+    path = write(tmp_path, 'Q="a\nb"\r\nPASS=abc#123\r\n')
+    entry, = suggestions(path, '--libs', 'python-dotenv,node,compose')['keys']
+    assert (entry['key'], entry['status']) == ('PASS', 'verified')
 
 
 def test_demo_with_every_parser():
