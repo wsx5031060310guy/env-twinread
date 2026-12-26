@@ -20,6 +20,13 @@ needs_node = pytest.mark.skipif(not shutil.which('node'), reason='node unavailab
 posix_only = pytest.mark.skipif(os.name != 'posix', reason='uses POSIX modes and signals')
 
 
+@pytest.fixture(autouse=True)
+def beside_node_modules(monkeypatch):
+    # dotenv is looked up beside the file, in the working directory, then in the user's cache.
+    # The files here live in tmp_path, so run beside tests/node_modules instead of relying on that cache.
+    monkeypatch.chdir(FIXTURES.parent)
+
+
 def need(*names):
     for name in names:
         reading = parse(name, FIXTURES / 'empty.env')
