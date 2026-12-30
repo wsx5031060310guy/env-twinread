@@ -117,6 +117,8 @@ env-twinread --help
 - `--version`: print `env-twinread` and its installed version.
 - `-h`, `--help`: print the options and exit codes.
 
+When comparing, `PATH` must name a file; reading `.env` content from standard input is not supported.
+
 Unknown options print usage; invalid parser names print the value and the known names without usage. Missing files and directories report the path and cause.
 
 In `--json` output, `parsers` remains the named object. The added `libraries` array contains `name`, `status`, `version`, and `reason` for every selected parser (unused fields are `null`), plus `keys` or `error` when relevant. Each difference group now includes `libraries` alongside `parsers`, and `kind_text` alongside `kind`. JSON remains one line and does not print values unless `--show-values` is set.
@@ -231,6 +233,8 @@ To run tests with the npm dotenv parser, install its pinned dependency first:
 ```sh
 npm ci --prefix tests --ignore-scripts
 python -m pytest
+# Run only the generated large-file CLI and output-format regressions:
+python -m pytest tests/test_cli_large_pipeline.py
 ```
 
 Build a source distribution with `python -m build`; the development group includes `build`.
